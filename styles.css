@@ -271,6 +271,7 @@ h1, h2, h3 { margin: 0; }
 .toolbar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; align-items: center; }
 .toolbar .input { flex: 1; min-width: 130px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; font-size: 15px; background: #fff; }
 .toolbar select.input { flex: 0 1 auto; min-width: 120px; }
+.print-actions { display: flex; justify-content: flex-end; margin-bottom: 12px; }
 
 /* ===== Sales filters panel ===== */
 /* The collapsible ⚙ panel: grid of fields, quick-range segments, and
@@ -550,4 +551,27 @@ h1, h2, h3 { margin: 0; }
   .detail-actions .btn { flex: 1 1 auto; min-height: 44px; }
   .filter-foot { flex-wrap: wrap; }
   .empty { padding: 30px 14px; }
+}
+
+@media print {
+  @page { margin: 12mm; }
+
+  body { background: #fff; color: #111; font-size: 11pt; }
+  #login-screen, .app-header, .tabbar, .bottom-nav, .print-actions,
+  .toolbar, .filters, .filterbar, .toast, .busy, .modal {
+    display: none !important;
+  }
+  #app { display: block !important; min-height: 0; }
+  .main { width: auto; max-width: none; margin: 0; padding: 0; }
+  .view:not([hidden]) { display: block !important; }
+  .cards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .card, .stat, .row, .row-group, .inst-row, .pay-item {
+    break-inside: avoid;
+    page-break-inside: avoid;
+    box-shadow: none;
+  }
+  .row-actions, .detail-actions, .icon-del { display: none !important; }
+  .row-sub { overflow: visible; text-overflow: clip; white-space: normal; }
+  .list, .mini-list, .grp-members { overflow: visible !important; }
+  .row { cursor: default; }
 }

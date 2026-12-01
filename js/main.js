@@ -17,6 +17,7 @@ function bindEvents() {
     await sb.auth.signOut();
     toast("Signed out");
   });
+  $("#print-btn").addEventListener("click", () => window.print());
 
   /* top tabs and the bottom nav both switch screens */
   $$(".tab, .bnav").forEach((b) =>
