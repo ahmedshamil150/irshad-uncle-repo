@@ -43,7 +43,9 @@ const state = {
   paySearch: "",
   payRows: [],
   recOpen: [],
-  recOverdue: new Set(),
+  /* the Payments tab (every recorded payment, newest first) */
+  paymentSearch: "",
+  paymentRows: [],
   /* ⚙ filter panels on the other list tabs (sales keeps state.f above) */
   lf: {},
   payMax: 0,
@@ -69,12 +71,22 @@ const loaders = {
   cashin: () => loadCashIn(),
   receivables: () => loadReceivables(),
   payables: () => loadPayables(),
+  payments: () => loadPayments(),
 };
 
 /* The first screen this user is allowed to read — a blocked switchView()
    silently lands here instead of showing a screen they may not see. */
 function allowedView() {
   return FLOW_LIST.find((f) => can(f, "read")) || "dashboard";
+}
+
+/* May this user open a tab? Almost every tab is one flow, but Payments is
+   the shared payment log: it borrows read access from any flow that records
+   payments (the same list as app_can('payments','read') in schema.sql). */
+function canOpenView(view) {
+  if (view === "payments")
+    return canAny(["sales", "receivables", "payables", "purchases", "loans"], "read");
+  return can(view, "read");
 }
 
 /* Toolbar buttons that only make sense with write access, grouped by flow.
@@ -94,7 +106,7 @@ const WRITE_BTNS = {
    after loadMe() has filled state.me (auth.js). */
 function applyAccess() {
   /* tabs + bottom nav: only flows the user may read stay visible */
-  $$(".tab, .bnav").forEach((t) => (t.hidden = !can(t.dataset.view, "read")));
+  $$(".tab, .bnav").forEach((t) => (t.hidden = !canOpenView(t.dataset.view)));
   /* "+ New ..." / "Salesmen" buttons: only with write access on that flow */
   for (const [flow, sels] of Object.entries(WRITE_BTNS)) {
     sels.forEach((s) => {
@@ -109,7 +121,7 @@ function applyAccess() {
 function switchView(view, force = false) {
   if (!force && state.view === view) return;
   /* no access to that screen? quietly go to the first allowed one instead */
-  if (!can(view, "read")) view = allowedView();
+  if (!canOpenView(view)) view = allowedView();
   state.view = view;
   $$(".view").forEach((v) => (v.hidden = v.id !== "view-" + view));
   $$(".tab").forEach((t) => t.classList.toggle("active", t.dataset.view === view));

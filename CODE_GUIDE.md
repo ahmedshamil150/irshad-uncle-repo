@@ -144,8 +144,8 @@ any screen. `login()` submits the form.
 
 ### The shared engines (used by several screens)
 
-**`js/filters.js`** — one ⚙ Filters engine for seven tabs (purchases, loans,
-expenses, zakat, cash in, To receive, To pay). `LIST_TABS` is a config table saying which
+**`js/filters.js`** — one ⚙ Filters engine for the list tabs (purchases, loans,
+expenses, zakat, cash in, To receive, To pay, Payments). `LIST_TABS` is a config table saying which
 button/panel/search-box belongs to which tab, and `applyListFilters()`,
 `listQuickRange()`, `clearListFilters()` do the work. Adding a filter panel to a
 new tab = one entry in `LIST_TABS`. (Sales has its own panel, inside `sales.js`.)
@@ -162,7 +162,9 @@ purchase and loan (`openPaymentModal(type, id, context, max)` /
 **given by** — `payer` — and a note) and draws that target's payment
 **history** at the bottom of the sheet (`renderPayHistory`); when nothing is
 left to pay the sheet opens history-only. If a loan receives its last rupee it
-also stamps `returned_at` on the loan.
+also stamps `returned_at` on the loan. The same file owns the **Payments tab**
+(`loadPayments` / `renderPayments`): every payment in one read-only list, with
+the name behind each target and only the target kinds the user may read.
 
 **`js/users.js`** — the admin **Users & access** sheet (two panes: list and
 add/edit form). `openUsers()` loads everyone through the `admin_list_users`
@@ -179,13 +181,14 @@ and refuse to run for non-admins.
 | --- | --- | --- |
 | `dashboard.js` | Dashboard | Loads the chosen date range and draws the summary cards (`loadDashboard`, `applyRange`). |
 | `sales.js` | Sales | The biggest screen: list + ⚙ filters + search (`filterSales`, `renderSales`), the sale detail sheet (`openSaleDetail`), the salesman manager (`openSalesmenModal`), and the New Sale form with its installment schedule (`openSaleForm`, `buildSchedule`, `saveSale`). |
-| `receivables.js` | To receive | Joins unpaid sale installments with their payments, lists what's due, flags overdue (`loadReceivables`, `renderReceivables`). |
+| `receivables.js` | To receive | Combines unpaid sale balances with loans not yet returned, lists what's coming back, flags overdue and records payments/returns (`loadReceivables`, `renderReceivables`). |
 | `payables.js` | To pay | Owe entries plus any purchase still owing money, in one list (`loadPayables`, `openPayableForm`, `savePayable`). Each row can carry a due date; past it with money owing the row gets an *overdue* badge (also a filter choice in `filters.js`). |
 | `loans.js` | Loans | Money given out: list with returned/late state, optional return schedule, the detail sheet with schedule + recorded returns (`openLoanDetail`, `setLoanReturned`, `saveLoan`). |
 | `expenses.js` | Expenses | Envelope cards with the spends recorded inside them: parent/child rows (`expenseTree`), the card's detail sheet with **Given / Spent / Left** (`openExpenseDetail`), the shared form in card or child mode (`openExpenseForm`, hidden `#expense-parent` → `parent_id` on save), and per-row ownership gates (`canEditRow` / `canDelRow`). |
 | `purchases.js` | Purchases | Things bought (batch statement or local item picker), cash/bank/installment payments, balance + status badge (`savePurchase`, `syncPurchaseForm`). The installment schedule is optional: without it the unpaid balance just stays *left* and is settled later through + Pay. The summary row draws one tappable card per supplier (`state.purchaseSupplier` narrows the list; "All suppliers" clears the pick). |
 | `zakat.js` | Zakat | Simple list + form, same pattern as expenses. |
 | `cashin.js` | Cash in | Cash received from people: same list + form pattern as zakat, plus a *Received from* and *Reason* field (`loadCashIn`, `renderCashIn`, `openCashInForm`, `saveCashIn`). |
+| `payments.js` | Payments | Read-only log of every payment across sales, loans, owe entries and purchases; search, type/date/amount filters and totals (`loadPayments`, `renderPayments`). |
 
 **`js/main.js`** — the wiring diagram. `bindEvents()` maps every button, search
 box, form `submit` and ⚙ panel in `index.html` to a function in the files above.
@@ -230,8 +233,11 @@ into `state.me`, then `applyAccess()` (in `navigation.js`) hides forbidden tabs,
 | `canDelete(flow)` | show ✕ / Delete buttons |
 | `canAny([flows], need)` | shared data (e.g. dashboard cards, payments) |
 
-`switchView()` also consults `can()` — a link to a forbidden screen silently
-redirects to `allowedView()` (the first readable flow).
+`switchView()` also consults `canOpenView()` — a link to a forbidden screen
+silently redirects to `allowedView()` (the first readable flow). Every tab is
+one flow except **Payments**, which borrows read access from any flow that
+records payments (sale, receivable, payable, purchase or loan) and then drops
+the payment rows whose target flow the user may not read.
 
 **Layer 2 — the database (SQL).** Every table's RLS policies call
 `public.app_can(table, need)`, which reads `app_users.perms` through the flow

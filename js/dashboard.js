@@ -25,10 +25,10 @@ async function loadDashboard() {
   try {
     // Fetch everything in parallel. Only sales/zakat/purchases/cash-ins are limited to the chosen dates;
     // payments and payables are read for all time so every balance stays complete.
-    const [salesR, lightR, paysR, payablesR, zakatR, purchR, purchOwedR, cashInR] = await Promise.all([
+    const [salesR, lightR, paysR, payablesR, zakatR, purchR, purchOwedR, cashInR, loansR] = await Promise.all([
       applyRange(sb.from("sales").select("*"), "sale_date"),
       sb.from("sales").select("id,total_amount,cash_amount,bank_amount,adjustment_amount,loan_amount"),
-      sb.from("payments").select("sale_id,payable_id,purchase_id,amount"),
+      sb.from("payments").select("sale_id,payable_id,purchase_id,loan_id,amount"),
       sb.from("payables").select("amount"),
       applyRange(sb.from("zakat").select("amount"), "entry_date"),
       applyRange(sb.from("purchases").select("amount"), "entry_date"),
@@ -36,8 +36,10 @@ async function loadDashboard() {
       sb.from("purchases").select("id,amount,cash_amount,bank_amount"),
       /* cash received from people — feeds the Total credit card */
       applyRange(sb.from("cash_ins").select("amount"), "entry_date"),
+      /* loans still to come back — To receive now combines these with sale balances */
+      sb.from("personal_loans").select("id,amount,returned_at"),
     ]);
-    const errs = [salesR, lightR, paysR, payablesR, zakatR, purchR, purchOwedR, cashInR].find((r) => r.error);
+    const errs = [salesR, lightR, paysR, payablesR, zakatR, purchR, purchOwedR, cashInR, loansR].find((r) => r.error);
     if (errs) throw errs.error;
 
     const sales = salesR.data || [];
@@ -48,6 +50,7 @@ async function loadDashboard() {
     const purchRows = purchR.data || [];
     const purchOwed = purchOwedR.data || [];
     const cashInRows = cashInR.data || [];
+    const loanRows = loansR.data || [];
 
     // Add up the sales in the range, broken down by how each one was paid for.
     const totalSale = sales.reduce((s, r) => s + num(r.total_amount), 0);
@@ -60,10 +63,12 @@ async function loadDashboard() {
     const paidForSale = {};
     const paidForPayable = {};
     const paidForPurchase = {};
+    const paidForLoan = {};
     for (const p of pays) {
       if (p.sale_id) paidForSale[p.sale_id] = (paidForSale[p.sale_id] || 0) + num(p.amount);
       if (p.payable_id) paidForPayable[p.payable_id] = (paidForPayable[p.payable_id] || 0) + num(p.amount);
       if (p.purchase_id) paidForPurchase[p.purchase_id] = (paidForPurchase[p.purchase_id] || 0) + num(p.amount);
+      if (p.loan_id) paidForLoan[p.loan_id] = (paidForLoan[p.loan_id] || 0) + num(p.amount);
     }
     // "To receive": a sale counts only when cash + bank + adjustment + loan + payments still
     // don't cover the total - the leftover is what that customer still owes us.
@@ -73,6 +78,13 @@ async function loadDashboard() {
       const saleId = r.id;
       const bal = due - (paidForSale[saleId] || 0);
       if (bal > 0.009) { recv += bal; recvCount++; }
+    }
+    /* loans still out (not returned, and something is still to come back) */
+    let loansOut = 0, loanCount = 0;
+    for (const r of loanRows) {
+      if (r.returned_at) continue;
+      const bal = num(r.amount) - (paidForLoan[r.id] || 0);
+      if (bal > 0.009) { loansOut += bal; loanCount++; }
     }
     // light select needs ids for per-sale balance
     // Owed to dealers overall: all owe entries, minus the payments already made against them.
@@ -106,7 +118,8 @@ async function loadDashboard() {
     /* loan is no longer an option on the sale form — only show it while old sales still carry one */
     if (loan > 0) cards.push({ flows: ["sales"], label: "Loan", value: money(loan), tone: "violet" });
     cards.push(
-      { flows: ["sales", "receivables"], label: "To receive (total)", value: money(recv), tone: "red", sub: `${recvCount} sale${recvCount === 1 ? "" : "s"} still to pay` },
+      { flows: ["sales", "receivables", "loans"], label: "To receive (total)", value: money(recv + loansOut), tone: "red",
+        sub: `${recvCount} sale${recvCount === 1 ? "" : "s"} + ${loanCount} loan${loanCount === 1 ? "" : "s"} open` },
       { flows: ["payables", "purchases"], label: "To pay (total)", value: money(payableTotal - payablePaid + purchaseOwed), tone: "amber", sub: "To dealers & suppliers" }
     );
     // Turn the allowed cards into HTML and draw them (none allowed → say so).

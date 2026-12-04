@@ -251,6 +251,12 @@ function bindEvents() {
     renderPayables();
   });
 
+  /* payments tab search */
+  $("#payment-search").addEventListener("input", (e) => {
+    state.paymentSearch = e.target.value;
+    renderPayments();
+  });
+
   /* ⚙ Filters panels on the other tabs — sales wires its own above */
   Object.keys(LIST_TABS).forEach((tab) => {
     const cfg = LIST_TABS[tab], p = cfg.prefix;

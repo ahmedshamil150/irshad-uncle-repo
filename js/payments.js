@@ -1,5 +1,5 @@
 /* ============================================================
-   payments.js - the payment sheet (used by every tab that takes money)
+   payments.js - the payment sheet + the Payments tab
    -----------------------------------------------------------
    One modal for every target: sale, owe entry, purchase, loan, and the
    COMBINED blocks (purchase-group / sale-group — same day + same person
@@ -8,7 +8,10 @@
    A loan that receives its last rupee is marked Returned automatically.
    The sheet also lists the payment HISTORY of its target (newest first);
    when nothing is left to pay it opens in history-only mode.
-   PROVIDES: openPaymentModal, savePayment, renderPayHistory
+   The Payments tab below reads every payment ever recorded and shows it
+   in one place (only the target kinds this user may read).
+   PROVIDES: openPaymentModal, savePayment, renderPayHistory,
+     loadPayments, renderPayments
    ============================================================ */
 
 /* ============ payments ============ */
@@ -251,4 +254,129 @@ async function saveGroupPayment(type, amount, errEl) {
   } finally {
     busy(false);
   }
+}
+
+/* ============ Payments tab (every payment, one list) ============ */
+
+/* Loads all payments plus the name behind each target, then draws the tab.
+   Rows for a flow this user may not read are dropped, so a payables-only
+   account never sees sale or loan payments here. */
+async function loadPayments() {
+  busy(true);
+  try {
+    const [pR, sR, lR, bR, puR] = await Promise.all([
+      sb.from("payments").select("*")
+        .order("paid_at", { ascending: false })
+        .order("created_at", { ascending: false }),
+      sb.from("sales").select("id,customer_name,source"),
+      sb.from("personal_loans").select("id,person"),
+      sb.from("payables").select("id,party"),
+      sb.from("purchases").select("id,supplier,title"),
+    ]);
+    const bad = [pR, sR, lR, bR, puR].find((r) => r.error);
+    if (bad) throw bad.error;
+
+    const saleMap = {}, loanMap = {}, oweMap = {}, buyMap = {};
+    for (const r of sR.data || []) saleMap[r.id] = r;
+    for (const r of lR.data || []) loanMap[r.id] = r;
+    for (const r of bR.data || []) oweMap[r.id] = r;
+    for (const r of puR.data || []) buyMap[r.id] = r;
+
+    /* read access mirrors the payments rows this user is allowed to see */
+    const canSale = canAny(["sales", "receivables"], "read");
+    const canLoan = can("loans", "read");
+    const canOwe = can("payables", "read");
+    const canBuy = canAny(["purchases", "payables"], "read");
+
+    state.paymentRows = (pR.data || [])
+      .map((p) => {
+        if (p.sale_id) {
+          if (!canSale) return null;
+          const s = saleMap[p.sale_id];
+          return { ...p, kind: "sale", kindLabel: "Sale", party: s?.customer_name || "Sale", source: s?.source || "" };
+        }
+        if (p.loan_id) {
+          if (!canLoan) return null;
+          const l = loanMap[p.loan_id];
+          return { ...p, kind: "loan", kindLabel: "Loan", party: l?.person || "Loan" };
+        }
+        if (p.payable_id) {
+          if (!canOwe) return null;
+          const b = oweMap[p.payable_id];
+          return { ...p, kind: "payable", kindLabel: "Owe", party: b?.party || "Owe entry" };
+        }
+        if (p.purchase_id) {
+          if (!canBuy) return null;
+          const b = buyMap[p.purchase_id];
+          return { ...p, kind: "purchase", kindLabel: "Purchase", party: b?.supplier || oneLine(b?.title) || "Purchase" };
+        }
+        return null;
+      })
+      .filter(Boolean);
+
+    renderPayments();
+  } finally {
+    busy(false);
+  }
+}
+
+/* Draws the Payments tab: summary cards, search + ⚙ filters, and the rows. */
+function renderPayments() {
+  const all = state.paymentRows || [];
+
+  /* in = money received (sale / loan), out = money paid (owe / purchase) */
+  const inRows = all.filter((r) => r.kind === "sale" || r.kind === "loan");
+  const outRows = all.filter((r) => r.kind === "payable" || r.kind === "purchase");
+  const cash = all.filter((r) => r.method === "cash").reduce((s, r) => s + num(r.amount), 0);
+  const bank = all.filter((r) => r.method === "bank").reduce((s, r) => s + num(r.amount), 0);
+
+  $("#payment-summary").innerHTML = `
+      <div class="stat tone-green"><div class="stat-label">Received</div><div class="stat-value">${money(inRows.reduce((s, r) => s + num(r.amount), 0))}</div><div class="stat-sub">${inRows.length} payment${inRows.length === 1 ? "" : "s"} · sales &amp; loans</div></div>
+      <div class="stat tone-red"><div class="stat-label">Paid out</div><div class="stat-value">${money(outRows.reduce((s, r) => s + num(r.amount), 0))}</div><div class="stat-sub">${outRows.length} payment${outRows.length === 1 ? "" : "s"} · owes &amp; purchases</div></div>
+      <div class="stat tone-brand"><div class="stat-label">All payments</div><div class="stat-value">${all.length}</div><div class="stat-sub">${money(cash)} cash · ${money(bank)} bank</div></div>`;
+
+  /* search matches the person, who handed it over, or the note */
+  const q = state.paymentSearch.toLowerCase();
+  const searched = all.filter(
+    (r) =>
+      !q ||
+      (r.party || "").toLowerCase().includes(q) ||
+      (r.payer || "").toLowerCase().includes(q) ||
+      (r.notes || "").toLowerCase().includes(q)
+  );
+  const rows = applyListFilters("payments", searched, all);
+
+  $("#payment-list").innerHTML = rows.length
+    ? rows
+        .map((r) => {
+          const isIn = r.kind === "sale" || r.kind === "loan";
+          return `<div class="row" data-id="${r.id}">
+            <div class="row-main">
+              <div class="row-title">${esc(r.party)}
+                <span class="badge badge-${r.kind}">${esc(r.kindLabel)}</span>
+                <span class="badge badge-${r.method}">${esc(r.method)}</span>
+              </div>
+              <div class="row-sub">${fmtDate(r.paid_at)}${r.payer ? " · given by " + esc(r.payer) : ""}${r.notes ? " · " + esc(r.notes) : ""}</div>
+            </div>
+            <div class="row-right">
+              <div class="row-amount ${isIn ? "bal-ok" : "bal-due"}">${isIn ? "+" : "−"}${money(r.amount)}</div>
+              <div class="row-bal" style="color:var(--muted)">${isIn ? "received" : "paid"}</div>
+            </div>
+          </div>`;
+        })
+        .join("")
+    : `<div class="empty">${
+        all.length === 0 || !listFiltersActive("payments")
+          ? "No payments recorded yet."
+          : "Nothing matches these filters."
+      }</div>`;
+
+  /* clicking a row shows that target's payment history (read-only sheet) */
+  $$("#payment-list .row").forEach((el) => {
+    const r = all.find((x) => x.id === el.dataset.id);
+    el.addEventListener("click", () => {
+      const targetId = r.sale_id || r.loan_id || r.payable_id || r.purchase_id;
+      openPaymentModal(r.kind, targetId, `${r.party} — payment history`, 0);
+    });
+  });
 }

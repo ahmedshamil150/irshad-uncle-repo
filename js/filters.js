@@ -62,8 +62,10 @@ const LIST_TABS = {
     prefix: "rf", searchKey: "recSearch", searchId: "receivable-search",
     btn: "receivable-filter-btn", panel: "receivable-filters", badge: "receivable-filter-count",
     hint: "receivable-filter-hint", clear: "receivable-filter-clear", info: "receivable-list-info",
-    date: (r) => r.sale_date, amount: (r) => num(r.bal),
-    extra: (r, v) => (v === "overdue" ? state.recOverdue.has(r.id) : !state.recOverdue.has(r.id)),
+    /* To receive mixes sale balances and loan balances — both rows carry a
+       normalised `date` + `overdue` flag, so the shared filters just read them */
+    date: (r) => r.date, amount: (r) => num(r.bal),
+    extra: (r, v) => (v === "overdue" ? !!r.overdue : !r.overdue),
     render: () => renderReceivables(),
   },
   payables: {
@@ -80,6 +82,15 @@ const LIST_TABS = {
       : v === "part" ? r.bal > 0.009 && r.bal < num(r.amount) - 0.009
       : r.bal > 0.009,
     render: () => renderPayables(),
+  },
+  payments: {
+    prefix: "pm", searchKey: "paymentSearch", searchId: "payment-search",
+    btn: "payment-filter-btn", panel: "payment-filters", badge: "payment-filter-count",
+    hint: "payment-filter-hint", clear: "payment-filter-clear", info: "payment-list-info",
+    date: (r) => r.paid_at, amount: (r) => num(r.amount),
+    /* sale / loan / payable / purchase — the target kind of each payment */
+    extra: (r, v) => r.kind === v,
+    render: () => renderPayments(),
   },
 };
 
