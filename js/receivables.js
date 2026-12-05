@@ -15,17 +15,19 @@
 async function loadReceivables() {
   busy(true);
   try {
-    const [sR, pR, iR, lR, liR] = await Promise.all([
+    const [sR, pR, iR, lR, liR, ptR] = await Promise.all([
       sb.from("sales").select("*").order("sale_date", { ascending: true }),
       sb.from("payments").select("sale_id,loan_id,amount"),
       sb.from("installments").select("sale_id,due_date").lt("due_date", todayISO()),
       sb.from("personal_loans").select("*").order("loan_date", { ascending: true }),
       sb.from("loan_installments").select("loan_id,installment_no,due_date,amount"),
+      sb.from("loan_parts").select("loan_id"),
     ]);
     if (sR.error) throw sR.error;
     if (pR.error) throw pR.error;
     if (lR.error) throw lR.error;
     if (liR.error) throw liR.error;
+    if (ptR.error) throw ptR.error;
 
     /* money already paid/returned, kept per sale and per loan */
     const paySale = {}, payLoan = {};
@@ -41,6 +43,10 @@ async function loadReceivables() {
     for (const s of liR.data || []) (instMap[s.loan_id] ||= []).push(s);
     for (const k of Object.keys(instMap))
       instMap[k].sort((a, b) => a.installment_no - b.installment_no);
+
+    /* how many parts each loan was handed over in (only shown when > 1) */
+    const partCount = {};
+    for (const p of ptR.data || []) partCount[p.loan_id] = (partCount[p.loan_id] || 0) + 1;
 
     /* sale rows: total minus cash / bank / adjustment / old loan, minus payments */
     const sales = (sR.data || [])
@@ -80,6 +86,7 @@ async function loadReceivables() {
           received,
           instCount: sched.length,
           instPaid,
+          partCount: partCount[r.id] || 0,
           overdue: (!!r.due_date && r.due_date < today) || overdueInst,
         };
       })
@@ -133,7 +140,7 @@ function renderReceivables() {
           const canPay = isSale ? canSalePay : canLoanPay;
           const sub = isSale
             ? `Sold ${fmtDate(r.sale_date)} · Total ${money(r.total_amount)}`
-            : `Given ${fmtDate(r.loan_date)}${r.due_date ? " · back by " + fmtDate(r.due_date) : ""}${r.instCount ? ` · ${r.instPaid}/${r.instCount} installments back` : ""}`;
+            : `Given ${fmtDate(r.loan_date)}${r.partCount > 1 ? ` · ${r.partCount} parts` : ""}${r.due_date ? " · back by " + fmtDate(r.due_date) : ""}${r.instCount ? ` · ${r.instPaid}/${r.instCount} installments back` : ""}`;
           return `<div class="row" data-kind="${r.kind}" data-id="${r.id}">
             <div class="row-main">
               <div class="row-title">${esc(r.name)}

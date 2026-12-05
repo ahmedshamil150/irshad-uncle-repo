@@ -871,7 +871,7 @@
       <form id="loan-form" class="modal-body form">
         <input type="hidden" id="loan-id" />
         <div class="grid-2">
-          <label class="field"><span>Given on *</span>
+          <label class="field"><span id="loan-date-label">Given on *</span>
             <input type="date" id="loan-date" required />
           </label>
           <label class="field"><span>Back by</span>
@@ -882,9 +882,27 @@
           <input type="text" id="loan-person" required list="loan-names" placeholder="Name of the person" />
           <datalist id="loan-names"></datalist>
         </label>
-        <label class="field"><span>Amount (Rs) *</span>
+        <label class="field"><span id="loan-amount-label">Amount (Rs) *</span>
           <input type="text" id="loan-amount" class="amt" inputmode="decimal" autocomplete="off" placeholder="e.g. 5l" />
         </label>
+
+        <!-- A loan can be handed over in more than one part (e.g. 5 lac now,
+             5 lac later) — each part keeps its own date, amount, mean and note -->
+        <details class="disclose" id="loan-parts-disclose">
+          <summary>Money given in parts (optional)</summary>
+          <div class="disclose-body">
+            <label class="check">
+              <input type="checkbox" id="loan-parts" />
+              <span>I gave this loan in more than one part</span>
+            </label>
+
+            <div id="loan-parts-fields" class="installment-fields" hidden>
+              <div id="loan-parts-list" class="part-list"></div>
+              <button type="button" id="loan-add-part-btn" class="btn btn-ghost btn-sm item-add">+ Add part</button>
+              <div id="loan-parts-total" class="inst-preview"></div>
+            </div>
+          </div>
+        </details>
 
         <details class="disclose" id="loan-inst-disclose">
           <summary>Returns in installments (optional)</summary>

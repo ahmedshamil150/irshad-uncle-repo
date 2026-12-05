@@ -13,24 +13,29 @@
 async function loadLoans() {
   busy(true);
   try {
-    /* fetch loans, installment schedules and recorded returns together (one query each) */
-    const [lR, iR, pR] = await Promise.all([
+    /* fetch loans, their given-in-parts rows, installment schedules and returns */
+    const [lR, iR, pR, ptR] = await Promise.all([
       sb.from("personal_loans").select("*")
         .order("loan_date", { ascending: false })
         .order("created_at", { ascending: false }),
       sb.from("loan_installments").select("loan_id,installment_no,due_date,amount"),
       sb.from("payments").select("loan_id,amount"),
+      sb.from("loan_parts").select("loan_id"),
     ]);
     if (lR.error) throw lR.error;
     if (iR.error) throw iR.error;
     if (pR.error) throw pR.error;
+    if (ptR.error) throw ptR.error;
 
-    /* index returns by loan, and schedule rows by loan (sorted by installment no) */
+    /* index returns by loan, schedule rows by loan (sorted by installment no),
+       and count how many parts each loan was handed over in */
     const pay = {};
     for (const p of pR.data || []) if (p.loan_id) pay[p.loan_id] = (pay[p.loan_id] || 0) + num(p.amount);
     const instMap = {};
     for (const s of iR.data || []) (instMap[s.loan_id] ||= []).push(s);
     for (const k of Object.keys(instMap)) instMap[k].sort((a, b) => a.installment_no - b.installment_no);
+    const partCount = {};
+    for (const p of ptR.data || []) partCount[p.loan_id] = (partCount[p.loan_id] || 0) + 1;
 
     /* per loan: what came back, what's left, installments settled, and if any is overdue */
     const today = todayISO();
@@ -53,6 +58,7 @@ async function loadLoans() {
         instCount: sched.length,
         instPaid,
         overdueInst,
+        partCount: partCount[r.id] || 0,
       };
     });
     renderLoans();
@@ -125,7 +131,7 @@ function renderLoans() {
               <div class="row-title">${esc(r.person)}
                 ${isBack ? '<span class="badge badge-paid">Returned</span>' : isLate ? '<span class="badge badge-overdue">Late</span>' : ""}
               </div>
-              <div class="row-sub">Given ${fmtDate(r.loan_date)}${r.due_date ? " · Back by " + fmtDate(r.due_date) : ""}${hasInst ? ` · ${r.instCount} installments` : ""}${isBack ? " · Back on " + fmtDate(String(r.returned_at).slice(0, 10)) : ""}${r.notes ? " · " + esc(r.notes) : ""}</div>
+              <div class="row-sub">Given ${fmtDate(r.loan_date)}${r.partCount > 1 ? ` · ${r.partCount} parts` : ""}${r.due_date ? " · Back by " + fmtDate(r.due_date) : ""}${hasInst ? ` · ${r.instCount} installments` : ""}${isBack ? " · Back on " + fmtDate(String(r.returned_at).slice(0, 10)) : ""}${r.notes ? " · " + esc(r.notes) : ""}</div>
             </div>
             <div class="row-right">
               ${isBack || !hasInst
@@ -216,22 +222,123 @@ async function openLoanForm(r = null) {
     $("#loan-installment").checked = false;
     $("#loan-inst-count").value = "12";
     $("#loan-inst-first").value = "";
+    /* parts start empty; the checkbox is ticked only when the saved loan has them */
+    $("#loan-parts").checked = false;
+    $("#loan-parts-disclose").open = false;
+    $("#loan-parts-list").innerHTML = "";
+    $("#loan-parts-total").innerHTML = "";
     if (r) {
-      /* restore the saved schedule: months + first due date */
-      const { data: sched, error } = await sb
-        .from("loan_installments").select("*").eq("loan_id", r.id).order("installment_no");
-      if (error) throw error;
-      if (sched?.length) {
+      /* restore the saved return schedule and the money-given parts */
+      const [schedR, partsR] = await Promise.all([
+        sb.from("loan_installments").select("*").eq("loan_id", r.id).order("installment_no"),
+        sb.from("loan_parts").select("*").eq("loan_id", r.id).order("part_no"),
+      ]);
+      if (schedR.error) throw schedR.error;
+      if (partsR.error) throw partsR.error;
+      const sched = schedR.data || [];
+      if (sched.length) {
         $("#loan-installment").checked = true;
         $("#loan-inst-count").value = String(sched.length);
         $("#loan-inst-first").value = sched[0].due_date;
       }
+      if (partsR.data?.length) {
+        $("#loan-parts").checked = true;
+        $("#loan-parts-disclose").open = true;
+        for (const p of partsR.data) addLoanPartRow(p);
+      }
     }
     syncLoanForm();
+    syncLoanParts();
     openModal("modal-loan");
   } catch (err) {
     toast(err.message, true);
   }
+}
+
+/* ---- money given in parts (5 lac on one date, 5 lac on another, …) ---- */
+
+/* Append one editable part row. `part` is a saved DB row (or {}) for a new row. */
+function addLoanPartRow(part = {}) {
+  const row = document.createElement("div");
+  row.className = "part-row";
+  row.innerHTML = `
+    <div class="part-head">
+      <span class="part-no">Part</span>
+      <button type="button" class="icon-del part-del" title="Remove part">✕</button>
+    </div>
+    <div class="grid-2">
+      <label class="field"><span>Given on</span>
+        <input type="date" class="part-date" />
+      </label>
+      <label class="field"><span>Amount (Rs)</span>
+        <input type="text" class="part-amount amt" inputmode="decimal" autocomplete="off" placeholder="e.g. 5l" />
+      </label>
+    </div>
+    <div class="grid-2">
+      <label class="field"><span>Mean</span>
+        <select class="part-method">
+          <option value="cash">Cash</option>
+          <option value="bank">Bank</option>
+          <option value="other">Other</option>
+        </select>
+      </label>
+      <label class="field"><span>Notes</span>
+        <input type="text" class="part-notes" placeholder="e.g. transfer ref (optional)" />
+      </label>
+    </div>`;
+  row.querySelector(".part-date").value = part.given_on || $("#loan-date").value || todayISO();
+  row.querySelector(".part-amount").value = part.amount ? num(part.amount) : "";
+  row.querySelector(".part-method").value = part.method || "cash";
+  row.querySelector(".part-notes").value = part.notes || "";
+  $("#loan-parts-list").appendChild(row);
+  renumberLoanParts();
+  syncLoanParts();
+  return row;
+}
+
+/* Keep the part numbers (Part 1, Part 2…) in step after adding/removing rows. */
+function renumberLoanParts() {
+  $$("#loan-parts-list .part-row").forEach((row, i) => {
+    row.querySelector(".part-no").textContent = `Part ${i + 1}`;
+  });
+}
+
+/* Read every part row into plain objects; invalid amounts stay NaN for validation. */
+function readLoanParts() {
+  return [...$$("#loan-parts-list .part-row")].map((row) => ({
+    given_on: row.querySelector(".part-date").value,
+    amount: parseAmount(row.querySelector(".part-amount").value),
+    method: row.querySelector(".part-method").value,
+    notes: row.querySelector(".part-notes").value.trim() || null,
+  }));
+}
+
+/* Show/hide the parts editor and keep the single date + amount fields in step:
+   in parts mode they become the FIRST date and the SUM of all parts. */
+function syncLoanParts() {
+  const useParts = $("#loan-parts").checked;
+  $("#loan-parts-fields").hidden = !useParts;
+  $("#loan-date").disabled = useParts;
+  $("#loan-amount").disabled = useParts;
+  $("#loan-date-label").textContent = useParts ? "First given (auto)" : "Given on *";
+  $("#loan-amount-label").textContent = useParts ? "Total amount (auto)" : "Amount (Rs) *";
+
+  if (!useParts) {
+    $("#loan-parts-total").innerHTML = "";
+    return;
+  }
+  const parts = readLoanParts();
+  const total = round2(parts.reduce((s, p) => s + (Number.isNaN(p.amount) ? 0 : p.amount), 0));
+  const dates = parts.map((p) => p.given_on).filter(Boolean).sort();
+  if (dates.length) $("#loan-date").value = dates[0];
+  $("#loan-amount").value = total > 0 ? String(total) : "";
+
+  $("#loan-parts-total").innerHTML = parts.length
+    ? `<div class="inst-line"><span>${parts.length} part${parts.length === 1 ? "" : "s"}</span><span>${money(total)} given in total</span></div>
+       ${dates.length ? `<div class="inst-line"><span>First ${fmtDate(dates[0])}</span><span>Last ${fmtDate(dates[dates.length - 1])}</span></div>` : ""}`
+    : "Add each part with its own date, amount, mean and note.";
+  /* the return schedule is built from the total, so keep its preview in step */
+  if ($("#loan-installment").checked) renderLoanInstPreview();
 }
 
 /* Show/hide the installment fields based on the checkbox, and refresh the preview. */
@@ -267,24 +374,43 @@ async function saveLoan(e) {
   errEl.hidden = true;
   const id = $("#loan-id").value;
   const person = $("#loan-person").value.trim();
-  const amountN = parseAmount($("#loan-amount").value);
   const isInst = $("#loan-installment").checked;
   const count = parseInt($("#loan-inst-count").value, 10) || 0;
   const first = $("#loan-inst-first").value;
+  const useParts = $("#loan-parts").checked;
+  const parts = useParts ? readLoanParts() : [];
   const fail = (m) => { errEl.textContent = m; errEl.hidden = false; };
+
+  /* validate before touching the database: who, how much, and a sane schedule */
+  if (!person) return fail("Please enter who you gave the money to.");
+
+  /* in parts mode the total and first date come from the parts themselves */
+  let amountN, loanDate;
+  if (useParts) {
+    if (!parts.length) return fail("Add at least one part — or untick “given in parts”.");
+    for (let i = 0; i < parts.length; i++) {
+      const p = parts[i];
+      if (!p.given_on) return fail(`Pick the date for part ${i + 1}.`);
+      if (Number.isNaN(p.amount)) return fail(`Part ${i + 1}: ${AMOUNT_HINT}`);
+      if (p.amount <= 0) return fail(`Enter the amount for part ${i + 1}.`);
+    }
+    amountN = round2(parts.reduce((s, p) => s + p.amount, 0));
+    loanDate = parts.map((p) => p.given_on).sort()[0];
+  } else {
+    amountN = parseAmount($("#loan-amount").value);
+    loanDate = $("#loan-date").value || todayISO();
+    if (Number.isNaN(amountN)) return fail(AMOUNT_HINT);
+    if (amountN <= 0) return fail("Enter how much you gave.");
+  }
 
   /* the row we'll write to personal_loans (the id only decides update vs insert) */
   const payload = {
-    loan_date: $("#loan-date").value || todayISO(),
+    loan_date: loanDate,
     person,
     amount: round2(amountN),
     due_date: $("#loan-due").value || null,
     notes: $("#loan-notes").value.trim() || null,
   };
-  /* validate before touching the database: who, how much, and a sane schedule */
-  if (!person) return fail("Please enter who you gave the money to.");
-  if (Number.isNaN(amountN)) return fail(AMOUNT_HINT);
-  if (payload.amount <= 0) return fail("Enter how much you gave.");
   if (isInst) {
     if (count < 1 || count > 120) return fail("Enter between 1 and 120 installments.");
     if (!first) return fail("Pick the first due date.");
@@ -298,7 +424,7 @@ async function saveLoan(e) {
   }
   if (payload.due_date && payload.due_date < payload.loan_date) return fail("“Back by” is before the day the money was given.");
 
-  /* save: insert a new loan or update the existing row, then rebuild the schedule */
+  /* save: insert a new loan or update the existing row, then rebuild schedule + parts */
   busy(true);
   try {
     let loanId = id;
@@ -324,6 +450,22 @@ async function saveLoan(e) {
       if (error) throw error;
     }
 
+    /* rebuild the "money given" parts (a single-amount loan simply has none) */
+    const { error: delParts } = await sb.from("loan_parts").delete().eq("loan_id", loanId);
+    if (delParts) throw delParts;
+    if (useParts) {
+      const rows = parts.map((p, i) => ({
+        loan_id: loanId,
+        part_no: i + 1,
+        given_on: p.given_on,
+        amount: round2(p.amount),
+        method: p.method || "cash",
+        notes: p.notes,
+      }));
+      const { error } = await sb.from("loan_parts").insert(rows);
+      if (error) throw error;
+    }
+
     closeModals();
     toast(id ? "Loan updated" : "Loan added");
     loadLoans();
@@ -340,16 +482,19 @@ async function saveLoan(e) {
 async function openLoanDetail(id) {
   busy(true);
   try {
-    /* loan row, its installment schedule and every recorded return — one query each */
-    const [lR, iR, pR] = await Promise.all([
+    /* loan row, its money-given parts, installment schedule and every return */
+    const [lR, iR, pR, ptR] = await Promise.all([
       sb.from("personal_loans").select("*").eq("id", id).single(),
       sb.from("loan_installments").select("*").eq("loan_id", id).order("installment_no"),
       sb.from("payments").select("*").eq("loan_id", id).order("paid_at"),
+      sb.from("loan_parts").select("*").eq("loan_id", id).order("part_no"),
     ]);
     if (lR.error) throw lR.error;
+    if (ptR.error) throw ptR.error;
     const loan = lR.data;
     const inst = iR.data || [];
     const pays = pR.data || [];
+    const parts = ptR.data || [];
 
     /* money received = sum of all returns; left = amount given minus that */
     const received = pays.reduce((s, p) => s + num(p.amount), 0);
@@ -408,15 +553,27 @@ async function openLoanDetail(id) {
           .join("")
       : `<div class="empty" style="padding:16px">No returns recorded yet.</div>`;
 
-    /* build the sheet: title + badges, dates, totals, action buttons, schedule, returns */
+    /* when the loan was handed over in parts, list each part and its own note */
+    const partsHtml = parts
+      .map(
+        (p) => `<div class="pay-item">
+          <div class="pi-main"><b>${mask(p.amount)}</b> <span class="badge badge-${p.method}">${esc(p.method)}</span>
+            <div class="pi-sub">${fmtDate(p.given_on)}${p.notes ? " · " + esc(p.notes) : ""}</div>
+          </div>
+        </div>`
+      )
+      .join("");
+
+    /* build the sheet: title + badges, dates, totals, action buttons, parts, schedule, returns */
     $("#loan-detail-body").innerHTML = `
       <div class="row-title" style="font-size:18px">${esc(loan.person)}
         ${loan.returned_at ? '<span class="badge badge-paid">Returned</span>' : isLate ? '<span class="badge badge-overdue">Late</span>' : inst.length ? '<span class="badge badge-pending">Installments</span>' : ""}
       </div>
-      <div class="row-sub" style="margin-bottom:12px">Given ${fmtDate(loan.loan_date)}${loan.due_date ? " · Back by " + fmtDate(loan.due_date) : ""}${loan.notes ? " · " + esc(loan.notes) : ""}</div>
+      <div class="row-sub" style="margin-bottom:12px">Given ${fmtDate(loan.loan_date)}${parts.length > 1 ? ` · ${parts.length} parts` : ""}${loan.due_date ? " · Back by " + fmtDate(loan.due_date) : ""}${loan.notes ? " · " + esc(loan.notes) : ""}</div>
 
       <div class="detail-grid">
-        <div class="stat tone-brand"><div class="stat-label">Given</div><div class="stat-value">${mask(loan.amount)}</div></div>
+        <div class="stat tone-brand"><div class="stat-label">Given</div><div class="stat-value">${mask(loan.amount)}</div>
+          ${parts.length > 1 ? `<div class="stat-sub">${parts.length} parts</div>` : ""}</div>
         <div class="stat tone-violet"><div class="stat-label">Received back</div><div class="stat-value">${mask(received)}</div>
           <div class="stat-sub">${pays.length} return${pays.length === 1 ? "" : "s"}</div></div>
         <div class="stat ${left > 0.009 ? "tone-red" : "tone-green"}"><div class="stat-label">Left to get back</div>
@@ -436,6 +593,7 @@ async function openLoanDetail(id) {
         ${canDel ? `<button type="button" class="btn btn-danger btn-sm" id="loan-detail-del-btn">Delete</button>` : ""}
       </div>
 
+      ${parts.length ? `<div class="section-label">Money given${parts.length > 1 ? " in parts" : ""}</div>${partsHtml}` : ""}
       ${inst.length ? `<div class="section-label">Installment schedule</div>${instHtml}` : ""}
       <div class="section-label">Returns received</div>
       ${paysHtml}`;

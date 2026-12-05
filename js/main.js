@@ -184,6 +184,22 @@ function bindEvents() {
   );
   $("#loan-installment").addEventListener("change", syncLoanForm);
 
+  /* money given in parts: tick to reveal the editor, add/remove rows, live total */
+  $("#loan-parts").addEventListener("change", () => {
+    if ($("#loan-parts").checked && !$$("#loan-parts-list .part-row").length) addLoanPartRow();
+    else syncLoanParts();
+  });
+  $("#loan-add-part-btn").addEventListener("click", () => addLoanPartRow());
+  $("#loan-parts-list").addEventListener("input", syncLoanParts);
+  $("#loan-parts-list").addEventListener("change", syncLoanParts);
+  $("#loan-parts-list").addEventListener("click", (e) => {
+    const del = e.target.closest(".part-del");
+    if (!del) return;
+    del.closest(".part-row").remove();
+    renumberLoanParts();
+    syncLoanParts();
+  });
+
   /* expenses */
   $("#new-expense-btn").addEventListener("click", () => openExpenseForm());
   $("#expense-form").addEventListener("submit", saveExpense);

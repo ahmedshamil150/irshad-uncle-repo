@@ -168,6 +168,20 @@ h1, h2, h3 { margin: 0; }
 }
 .item-add { margin-bottom: 3px; }
 
+/* Money-given parts inside the loan form (5 lac now, 5 lac later…) */
+.part-list { display: flex; flex-direction: column; gap: 9px; margin-bottom: 9px; }
+.part-list:empty { margin-bottom: 0; }
+.part-row {
+  background: #fff; border: 1px solid var(--line); border-radius: 12px;
+  padding: 10px 11px 2px;
+}
+.part-head {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 8px; margin-bottom: 8px;
+}
+.part-no { font-size: 12.5px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .4px; }
+.part-row .field { margin-bottom: 10px; }
+
 .form-error {
   background: var(--red-soft); color: var(--red); border-radius: 8px;
   padding: 9px 12px; font-size: 13.5px; margin: 4px 0 10px;
@@ -355,6 +369,7 @@ h1, h2, h3 { margin: 0; }
 .badge-reference { background: var(--amber-soft); color: var(--amber); }
 .badge-cash { background: var(--green-soft); color: var(--green); }
 .badge-bank { background: var(--brand-soft); color: var(--brand); }
+.badge-other { background: #eef1f6; color: var(--muted); }
 /* payment / receivable target badges */
 .badge-sale { background: var(--brand-soft); color: var(--brand); }
 .badge-loan { background: var(--violet-soft); color: var(--violet); }

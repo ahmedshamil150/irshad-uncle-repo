@@ -154,6 +154,20 @@ create table if not exists public.loan_installments (
   unique (loan_id, installment_no)
 );
 
+-- The parts in which a loan was HANDED OVER (e.g. 5 lac on 1 Jan by bank,
+-- 5 lac on 1 Feb by cash). The sum of the parts is the loan's amount.
+create table if not exists public.loan_parts (
+  id         uuid primary key default gen_random_uuid(),
+  created_at timestamptz not null default now(),
+  loan_id    uuid not null references public.personal_loans(id) on delete cascade,
+  part_no    int not null,
+  given_on   date not null,
+  amount     numeric(14,2) not null check (amount > 0),
+  method     text not null default 'cash' check (method in ('cash','bank','other')),
+  notes      text,
+  unique (loan_id, part_no)
+);
+
 -- Newer columns on existing installs (no-ops on a fresh database).
 alter table public.sales add column if not exists reference_type text check (reference_type in ('office','salesman'));
 alter table public.sales add column if not exists reference_name text;
@@ -198,6 +212,7 @@ create index if not exists idx_pay_purchase   on public.payments (purchase_id);
 create index if not exists idx_pay_loan       on public.payments (loan_id);
 create index if not exists idx_pinst_purchase on public.purchase_installments (purchase_id);
 create index if not exists idx_linst_loan     on public.loan_installments (loan_id);
+create index if not exists idx_lparts_loan    on public.loan_parts (loan_id);
 create index if not exists idx_pay_date       on public.payments (paid_at);
 create index if not exists idx_payables_date  on public.payables (entry_date desc);
 create index if not exists idx_loans_date     on public.personal_loans (loan_date desc);
@@ -272,6 +287,7 @@ begin
     when 'purchase_installments' then (case when need = 'read' then array['purchases','payables'] else array['purchases'] end)
     when 'personal_loans'        then array['loans']
     when 'loan_installments'     then array['loans']
+    when 'loan_parts'            then array['loans']
     when 'expenses'              then array['expenses']
     when 'zakat'                 then array['zakat']
     when 'cash_ins'              then array['cashin']
@@ -303,6 +319,7 @@ alter table public.sales           enable row level security;
 alter table public.installments    enable row level security;
 alter table public.purchase_installments enable row level security;
 alter table public.loan_installments     enable row level security;
+alter table public.loan_parts            enable row level security;
 alter table public.payables        enable row level security;
 alter table public.payments        enable row level security;
 alter table public.salesmen        enable row level security;
@@ -319,7 +336,7 @@ do $$
 declare t text;
 begin
   foreach t in array array[
-    'sales','installments','purchase_installments','loan_installments','payables',
+    'sales','installments','purchase_installments','loan_installments','loan_parts','payables',
     'payments','salesmen','personal_loans','expenses','purchases','zakat','cash_ins'
   ] loop
     execute format('drop policy if exists "auth all"    on public.%I', t);
