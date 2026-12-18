@@ -27,7 +27,8 @@ async function loadReceivables() {
     if (pR.error) throw pR.error;
     if (lR.error) throw lR.error;
     if (liR.error) throw liR.error;
-    if (ptR.error) throw ptR.error;
+    /* optional parts table: absent until the schema update is run — keep going */
+    if (ptR.error && !isMissingTable(ptR.error, "loan_parts")) throw ptR.error;
 
     /* money already paid/returned, kept per sale and per loan */
     const paySale = {}, payLoan = {};

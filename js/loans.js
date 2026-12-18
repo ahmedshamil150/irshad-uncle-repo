@@ -25,7 +25,9 @@ async function loadLoans() {
     if (lR.error) throw lR.error;
     if (iR.error) throw iR.error;
     if (pR.error) throw pR.error;
-    if (ptR.error) throw ptR.error;
+    /* before the schema update is run, loan_parts may not exist yet — the
+       list must still load his loans (just without the "N parts" note) */
+    if (ptR.error && !isMissingTable(ptR.error, "loan_parts")) throw ptR.error;
 
     /* index returns by loan, schedule rows by loan (sorted by installment no),
        and count how many parts each loan was handed over in */
@@ -234,7 +236,7 @@ async function openLoanForm(r = null) {
         sb.from("loan_parts").select("*").eq("loan_id", r.id).order("part_no"),
       ]);
       if (schedR.error) throw schedR.error;
-      if (partsR.error) throw partsR.error;
+      if (partsR.error && !isMissingTable(partsR.error, "loan_parts")) throw partsR.error;
       const sched = schedR.data || [];
       if (sched.length) {
         $("#loan-installment").checked = true;
@@ -452,8 +454,12 @@ async function saveLoan(e) {
 
     /* rebuild the "money given" parts (a single-amount loan simply has none) */
     const { error: delParts } = await sb.from("loan_parts").delete().eq("loan_id", loanId);
-    if (delParts) throw delParts;
+    const missingParts = isMissingTable(delParts, "loan_parts");
+    if (delParts && !missingParts) throw delParts;
     if (useParts) {
+      if (missingParts) throw new Error(
+        "The database is missing the loan_parts table. Run the updated supabase/schema.sql in Supabase, then save again."
+      );
       const rows = parts.map((p, i) => ({
         loan_id: loanId,
         part_no: i + 1,
@@ -490,7 +496,7 @@ async function openLoanDetail(id) {
       sb.from("loan_parts").select("*").eq("loan_id", id).order("part_no"),
     ]);
     if (lR.error) throw lR.error;
-    if (ptR.error) throw ptR.error;
+    if (ptR.error && !isMissingTable(ptR.error, "loan_parts")) throw ptR.error;
     const loan = lR.data;
     const inst = iR.data || [];
     const pays = pR.data || [];

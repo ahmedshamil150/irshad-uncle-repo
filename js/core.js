@@ -80,6 +80,16 @@ function parseAmount(v) {
 const amt = (v) => { const n = parseAmount(v); return Number.isNaN(n) ? 0 : n; };
 const AMOUNT_HINT = "Couldn't read that amount — try 500000, 5l, 50k or 2million.";
 
+/* PostgREST reports PGRST205 ("Could not find the table … in the schema cache")
+   when a migration hasn't been run on the live database. Optional/new features
+   use this so a missing table degrades to "no rows" instead of breaking a page. */
+const isMissingTable = (err, name) => {
+  if (!err) return false;
+  if (err.code === "PGRST205") return true;
+  const msg = String(err.message || err.details || "");
+  return /could not find the table/i.test(msg) && (!name || msg.includes(name));
+};
+
 /* several item lines are stored as one newline-separated text column */
 const itemsText = (s) =>
   String(s || "").split("\n").map((x) => x.trim()).filter(Boolean).join(" · ");
