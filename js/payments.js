@@ -50,7 +50,7 @@ async function openPaymentModal(type, id, context, max, ids = null) {
             : type === "purchase" || type === "purchase-group" ? "purchase_id" : "loan_id";
   busy(true);
   try {
-    const isGroup = (type === "purchase-group" || type === "sale-group") && ids?.length;
+    const isGroup = (type === "purchase-group" || type === "sale-group" || type === "loan-group") && ids?.length;
     let q = sb.from("payments").select("*");
     q = isGroup ? q.in(col, ids) : q.eq(col, id);
     const { data, error } = await q
@@ -105,8 +105,9 @@ async function savePayment(e) {
   if (amount > max + 0.009) { errEl.textContent = `That is more than the remaining ${money(max)}.`; errEl.hidden = false; return; }
 
   /* a COMBINED block pays across all of its entries — split the amount over
-     them (oldest first) instead of writing one row */
-  if (type === "purchase-group" || type === "sale-group") {
+     them (oldest first) instead of writing one row. A person's loan heading
+     ("loan-group") works the same way: his return pays his oldest open loans first. */
+  if (type === "purchase-group" || type === "sale-group" || type === "loan-group") {
     return saveGroupPayment(type, amount, errEl);
   }
 
@@ -169,25 +170,32 @@ async function savePayment(e) {
   }
 }
 
-/* A payment against a COMBINED block (purchase-group / sale-group): split the
-   amount across its members, OLDEST FIRST, never past one member's own
-   remaining balance — so the total gets paid down while every individual row
-   stays correct. One insert, so the split is all-or-nothing. */
+/* A payment against a COMBINED block (purchase-group / sale-group) or a
+   person's loan heading (loan-group): split the amount across its members,
+   OLDEST FIRST, never past one member's own remaining balance — so the total
+   gets paid down while every individual row stays correct. One insert, so the
+   split is all-or-nothing. */
 async function saveGroupPayment(type, amount, errEl) {
   const isPurchase = type === "purchase-group";
-  const table = isPurchase ? "purchases" : "sales";
-  const col = isPurchase ? "purchase_id" : "sale_id";
+  const isLoan = type === "loan-group";
+  const table = isPurchase ? "purchases" : isLoan ? "personal_loans" : "sales";
+  const col = isPurchase ? "purchase_id" : isLoan ? "loan_id" : "sale_id";
   const ids = state.payIds || [];
   busy(true);
   try {
     // Fresh member balances + everything already paid against them (the list
-    // may have moved on since the sheet opened).
+    // may have moved on since the sheet opened). For loans only the still-open
+    // ones (not marked Returned) take part.
+    const memberQuery = isPurchase
+      ? sb.from("purchases").select("id, amount, cash_amount, bank_amount")
+          .in("id", ids).order("created_at", { ascending: true })
+      : isLoan
+        ? sb.from("personal_loans").select("id, amount")
+            .in("id", ids).is("returned_at", null).order("created_at", { ascending: true })
+        : sb.from("sales").select("id, total_amount, cash_amount, bank_amount, adjustment_amount, loan_amount")
+            .in("id", ids).order("created_at", { ascending: true });
     const [mR, pR] = await Promise.all([
-      sb.from(table)
-        .select(isPurchase ? "id, amount, cash_amount, bank_amount"
-                           : "id, total_amount, cash_amount, bank_amount, adjustment_amount, loan_amount")
-        .in("id", ids)
-        .order("created_at", { ascending: true }),          // oldest first
+      memberQuery,
       sb.from("payments").select(`${col}, amount`).in(col, ids),
     ]);
     if (mR.error) throw mR.error;
@@ -196,10 +204,12 @@ async function saveGroupPayment(type, amount, errEl) {
     for (const p of pR.data || []) if (p[col]) paid[p[col]] = (paid[p[col]] || 0) + num(p.amount);
 
     const left = (mR.data || []).map((m) => {
-      const remain = isPurchase
-        ? num(m.amount) - num(m.cash_amount) - num(m.bank_amount) - (paid[m.id] || 0)
-        : num(m.total_amount) - num(m.cash_amount) - num(m.bank_amount)
-          - num(m.adjustment_amount) - num(m.loan_amount) - (paid[m.id] || 0);
+      const remain = isLoan
+        ? num(m.amount) - (paid[m.id] || 0)
+        : isPurchase
+          ? num(m.amount) - num(m.cash_amount) - num(m.bank_amount) - (paid[m.id] || 0)
+          : num(m.total_amount) - num(m.cash_amount) - num(m.bank_amount)
+            - num(m.adjustment_amount) - num(m.loan_amount) - (paid[m.id] || 0);
       return { id: m.id, left: round2(Math.max(remain, 0)) };
     });
     const freshMax = round2(left.reduce((s, m) => s + m.left, 0));
@@ -212,6 +222,7 @@ async function saveGroupPayment(type, amount, errEl) {
     // Fill each member in turn; whatever is still left moves to the next.
     let rest = amount;
     const rows = [];
+    const fullyPaid = [];   /* loan ids whose last rupee just came back */
     for (const m of left) {
       if (rest <= 0.009) break;
       const take = round2(Math.min(m.left, rest));
@@ -222,25 +233,41 @@ async function saveGroupPayment(type, amount, errEl) {
         method: $("#pay-method").value,
         payer: $("#pay-payer").value.trim() || null,
         notes: $("#pay-notes").value.trim() || null,
-        sale_id: isPurchase ? null : m.id,
+        sale_id: !isPurchase && !isLoan ? m.id : null,
         purchase_id: isPurchase ? m.id : null,
         payable_id: null,
-        loan_id: null,
+        loan_id: isLoan ? m.id : null,
       });
+      if (isLoan && m.left - take <= 0.009) fullyPaid.push(m.id);
       rest = round2(rest - take);
     }
     if (!rows.length) return;
     const { error } = await sb.from("payments").insert(rows);
     if (error) throw error;
 
+    /* loans that just got their last rupee are marked Returned automatically */
+    if (isLoan && fullyPaid.length) {
+      const { error: rErr } = await sb
+        .from("personal_loans")
+        .update({ returned_at: new Date().toISOString() })
+        .in("id", fullyPaid)
+        .is("returned_at", null);
+      if (rErr) toast(rErr.message, true);
+    }
+
     closeModals();
     const after = round2(freshMax - amount);
     if (after > 0.009) toast("Payment added");
+    else if (isLoan) toast("Fully received ✓ — nothing left to get back");
     else if (isPurchase) toast("Fully paid ✓ — nothing left to pay");
     else toast("Fully paid ✓ — nothing left to receive");
 
     // Refresh the screen the block lives on.
-    if (isPurchase) {
+    if (isLoan) {
+      if (state.view === "loans") loadLoans();
+      else if (state.view === "receivables") loadReceivables();
+      else if (state.view === "dashboard") loadDashboard();
+    } else if (isPurchase) {
       if (state.view === "payables") loadPayables();
       loadPurchases();
     } else {

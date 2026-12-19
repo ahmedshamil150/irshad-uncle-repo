@@ -69,6 +69,11 @@ async function loadLoans() {
   }
 }
 
+/* People are grouped by name, ignoring case and extra spaces, so "Akmal"
+   and " akmal " land under the same heading in the Loans list. */
+const loanPersonKey = (name) =>
+  String(name || "").trim().replace(/\s+/g, " ").toLowerCase();
+
 /* Redraw the loans screen: person suggestions, summary cards and the row list. */
 function syncLoanVisibilityBtn() {
   const btn = $("#loan-visibility-btn");
@@ -83,9 +88,17 @@ function renderLoans() {
     const today = todayISO();
     syncLoanVisibilityBtn();
 
-    /* unique people already lent to — powers the search box suggestions */
-    $("#loan-names").innerHTML = [...new Set(rows.map((r) => r.person))]
-      .map((n) => `<option value="${esc(n)}"></option>`)
+    /* unique people already lent to — powers the search box suggestions
+       (case/space variants of the same name appear only once) */
+    const seenPeople = new Set();
+    $("#loan-names").innerHTML = rows
+      .filter((r) => {
+        const k = loanPersonKey(r.person);
+        if (!k || seenPeople.has(k)) return false;
+        seenPeople.add(k);
+        return true;
+      })
+      .map((r) => `<option value="${esc(String(r.person || "").trim())}"></option>`)
       .join("");
 
     /* split into still-out vs returned, and flag anything past due (or with an overdue installment) */
@@ -120,43 +133,159 @@ function renderLoans() {
     const canWrite = can("loans", "write");
     const canDel = canDelete("loans");
 
-    /* build the rows: badges, dates, money left and each row's buttons */
+    /* ---- one heading per person: all of his loans live under that name ---- */
+    if (!state.loanOpenGroups) state.loanOpenGroups = new Set();   /* which headings are expanded */
+    const groupMap = new Map();
+    for (const r of shown) {
+      const k = loanPersonKey(r.person) || "(no name)";
+      if (!groupMap.has(k)) {
+        groupMap.set(k, { key: k, name: String(r.person || "").trim() || "(no name)", rows: [] });
+      }
+      groupMap.get(k).rows.push(r);
+    }
+    const groups = [...groupMap.values()];
+
+    /* one nested row for a single loan: its own date, details, balance and buttons */
+    const memberRow = (r) => {
+      const isBack = !!r.returned_at;
+      const isLate = !isBack && ((r.due_date && r.due_date < today) || r.overdueInst);
+      const hasInst = r.instCount > 0;
+      const paidSome = r.received > 0.009;
+      const fullyBack = !isBack && r.left <= 0.009;
+      const amtShown = !isBack && paidSome ? Math.max(r.left, 0) : r.amount;
+      const amtLabel = isBack
+        ? "returned"
+        : fullyBack
+          ? "fully paid"
+          : hasInst
+            ? `left · ${r.instPaid}/${r.instCount} back`
+            : paidSome ? "left" : "to get back";
+
+      const bits = [];
+      if (paidSome) bits.push(`Paid ${mask(r.received)}`);
+      if (r.partCount > 1) bits.push(`${r.partCount} parts`);
+      if (r.due_date) bits.push("Back by " + fmtDate(r.due_date));
+      if (hasInst) bits.push(`${r.instCount} installment${r.instCount === 1 ? "" : "s"}`);
+      if (isBack && r.returned_at) bits.push("Back on " + fmtDate(String(r.returned_at).slice(0, 10)));
+      if (r.notes) bits.push(esc(r.notes));
+
+      return `<div class="row" data-id="${r.id}">
+        <div class="row-main">
+          <div class="row-title">Given ${fmtDate(r.loan_date)}
+            ${isBack ? '<span class="badge badge-paid">Returned</span>' : isLate ? '<span class="badge badge-overdue">Late</span>' : ""}
+            ${hasInst && !isBack ? '<span class="badge badge-pending">Installments</span>' : ""}
+          </div>
+          <div class="row-sub">${bits.join(" · ") || "Tap for full details"}</div>
+        </div>
+        <div class="row-right">
+          <div class="row-amount ${isBack || fullyBack ? "" : "bal-due"}">${mask(amtShown)}</div>
+          <div class="row-bal" style="color:var(--muted)">${amtLabel}</div>
+        </div>
+        ${canWrite || canDel ? `<div class="row-actions">
+          ${canWrite && !isBack && r.left > 0.009 ? `<button type="button" class="btn btn-sm btn-primary" data-act="pay">+ Return</button>` : ""}
+          ${canWrite ? (isBack
+            ? `<button type="button" class="btn btn-sm btn-ghost" data-act="undo">↩ Not back yet</button>`
+            : `<button type="button" class="btn btn-sm btn-ghost" data-act="back">✓ Returned</button>`) : ""}
+          ${canWrite ? `<button type="button" class="btn btn-sm btn-ghost" data-act="edit">Edit</button>` : ""}
+          ${canDel ? `<button type="button" class="btn btn-sm btn-ghost" data-act="del">✕</button>` : ""}
+        </div>` : ""}
+      </div>`;
+    };
+
+    /* a collapsible heading for a person: totals (loan / paid / left) + actions.
+       Collapsed by default; clicking it opens every loan record underneath. */
+    const groupHTML = (g) => {
+      const isOpen = state.loanOpenGroups.has(g.key);
+      const given = round2(g.rows.reduce((s, r) => s + num(r.amount), 0));
+      const paid = round2(g.rows.reduce((s, r) => s + num(r.received), 0));
+      const openRows = g.rows.filter((r) => !r.returned_at);
+      const left = round2(openRows.reduce((s, r) => s + Math.max(num(r.left), 0), 0));
+      const allBack = openRows.length === 0;
+      const anyLate = openRows.some((r) => (r.due_date && r.due_date < today) || r.overdueInst);
+      const latest = g.rows.reduce((d, r) => (!d || r.loan_date > d ? r.loan_date : d), "");
+      return `<div class="row-group loan-group ${isOpen ? "is-open" : ""}" data-key="${esc(g.key)}">
+        <div class="grp-head loan-grp-head" aria-expanded="${isOpen ? "true" : "false"}">
+          <div class="row-main">
+            <div class="row-title"><span class="loan-grp-caret">▸</span>${esc(g.name)}
+              <span class="badge badge-loan">${g.rows.length} ${g.rows.length === 1 ? "loan" : "loans"}</span>
+              ${allBack ? '<span class="badge badge-paid">All returned</span>' : anyLate ? '<span class="badge badge-overdue">Late</span>' : ""}
+            </div>
+            <div class="grp-totals">
+              <span>Total loan <b>${mask(given)}</b></span>
+              <span>Total paid <b>${mask(paid)}</b></span>
+              ${latest ? `<span>Latest ${fmtDate(latest)}</span>` : ""}
+            </div>
+          </div>
+          <div class="row-right">
+            <div class="row-amount ${left > 0.009 ? "bal-due" : ""}">${mask(left)}</div>
+            <div class="row-bal" style="color:var(--muted)">${left > 0.009 ? "left to get back" : "all back"}</div>
+          </div>
+          ${canWrite ? `<div class="row-actions">
+            ${left > 0.009 ? `<button type="button" class="btn btn-sm btn-primary" data-grpact="pay">+ Record payment</button>` : ""}
+            <button type="button" class="btn btn-sm btn-ghost" data-grpact="give">+ Give again</button>
+          </div>` : ""}
+        </div>
+        <div class="grp-members" ${isOpen ? "" : "hidden"}>${g.rows.map(memberRow).join("")}</div>
+      </div>`;
+    };
+
     $("#loan-list").innerHTML = shown.length
-      ? shown
-          .map((r) => {
-            /* per row: returned? late? does it have an installment schedule? */
-            const isBack = !!r.returned_at;
-            const isLate = !isBack && ((r.due_date && r.due_date < today) || r.overdueInst);
-            const hasInst = r.instCount > 0;
-            return `<div class="row" data-id="${r.id}">
-            <div class="row-main">
-              <div class="row-title">${esc(r.person)}
-                ${isBack ? '<span class="badge badge-paid">Returned</span>' : isLate ? '<span class="badge badge-overdue">Late</span>' : ""}
-              </div>
-              <div class="row-sub">Given ${fmtDate(r.loan_date)}${r.partCount > 1 ? ` · ${r.partCount} parts` : ""}${r.due_date ? " · Back by " + fmtDate(r.due_date) : ""}${hasInst ? ` · ${r.instCount} installments` : ""}${isBack ? " · Back on " + fmtDate(String(r.returned_at).slice(0, 10)) : ""}${r.notes ? " · " + esc(r.notes) : ""}</div>
-            </div>
-            <div class="row-right">
-              ${isBack || !hasInst
-                ? `<div class="row-amount ${isBack ? "" : "bal-due"}">${mask(r.amount)}</div>
-                   <div class="row-bal" style="color:var(--muted)">${isBack ? "returned" : "to get back"}</div>`
-                : `<div class="row-amount ${r.left > 0.009 ? "bal-due" : ""}">${mask(Math.max(r.left, 0))}</div>
-                   <div class="row-bal" style="color:var(--muted)">left · ${r.instPaid}/${r.instCount} back</div>`}
-            </div>
-            ${canWrite || canDel ? `<div class="row-actions">
-              ${canWrite ? (isBack
-                ? `<button type="button" class="btn btn-sm btn-ghost" data-act="undo">↩ Not back yet</button>`
-                : `<button type="button" class="btn btn-sm btn-primary" data-act="back">✓ Returned</button>`) : ""}
-              ${canWrite ? `<button type="button" class="btn btn-sm btn-ghost" data-act="edit">Edit</button>` : ""}
-              ${canDel ? `<button type="button" class="btn btn-sm btn-ghost" data-act="del">✕</button>` : ""}
-            </div>` : ""}
-          </div>`;
-          })
-          .join("")
+      ? groups.map(groupHTML).join("")
       : `<div class="empty">${listFiltersActive("loans") ? "No loans match these filters." : "No loans yet."}</div>`;
 
-    /* wire each row: action buttons (returned / edit / delete) and clicking the row itself */
-    $$("#loan-list .row").forEach((el) => {
+    /* wire each person's heading: expand/collapse + record payment + give again */
+    const groupByKey = new Map(groups.map((g) => [g.key, g]));
+    $$("#loan-list .loan-group").forEach((el) => {
+      const g = groupByKey.get(el.dataset.key);
+      if (!g) return;
+      const head = el.querySelector(".loan-grp-head");
+      const members = el.querySelector(".grp-members");
+      const setOpen = (open) => {
+        el.classList.toggle("is-open", open);
+        head.setAttribute("aria-expanded", open ? "true" : "false");
+        members.hidden = !open;
+        if (open) state.loanOpenGroups.add(g.key);
+        else state.loanOpenGroups.delete(g.key);
+      };
+      head.addEventListener("click", (e) => {
+        const masked = e.target.closest(".loan-masked");
+        if (masked) {
+          e.stopPropagation();
+          masked.textContent = masked.dataset.real;
+          masked.classList.remove("loan-masked");
+          return;
+        }
+        const act = e.target.closest("[data-grpact]")?.dataset.grpact;
+        if (act === "give") {
+          openLoanForm(null, g.name);
+          return;
+        }
+        if (act === "pay") {
+          const openRows = g.rows
+            .filter((r) => !r.returned_at && r.left > 0.009)
+            .sort((a, b) =>
+              String(a.loan_date).localeCompare(String(b.loan_date)) ||
+              String(a.created_at || "").localeCompare(String(b.created_at || ""))
+            );
+          if (!openRows.length) return;
+          const totalLeft = round2(openRows.reduce((s, r) => s + num(r.left), 0));
+          openPaymentModal(
+            "loan-group",
+            openRows[0].id,
+            `${g.name} — still to get back ${money(totalLeft)}`,
+            totalLeft,
+            openRows.map((r) => r.id)
+          );
+          return;
+        }
+        setOpen(!state.loanOpenGroups.has(g.key));
+      });
+    });
+
+    /* wire each loan row inside a heading: return / payment / edit / delete / details */
+    $$("#loan-list .grp-members .row").forEach((el) => {
       const r = rows.find((x) => x.id === el.dataset.id);
+      if (!r) return;
       el.addEventListener("click", (e) => {
         const masked = e.target.closest(".loan-masked");
         if (masked) {
@@ -166,11 +295,14 @@ function renderLoans() {
           return;
         }
         const act = e.target.closest("[data-act]")?.dataset.act;
-        if (act === "back") setLoanReturned(r, true);
+        if (act === "pay") {
+          if (r.left <= 0.009) return toast("The full amount is already back.", true);
+          openPaymentModal("loan", r.id, `${r.person} — still to get back ${money(r.left)}`, r.left);
+        } else if (act === "back") setLoanReturned(r, true);
         else if (act === "undo") setLoanReturned(r, false);
         else if (act === "edit") openLoanForm(r);
         else if (act === "del")
-          askConfirm("Delete this loan?", `Delete the loan to ${r.person}?${r.instCount ? " Its schedule and returns will also be removed." : ""}`, async () => {
+          askConfirm("Delete this loan?", `Delete the ${money(r.amount)} loan to ${r.person} (given ${fmtDate(r.loan_date)})?${r.instCount || r.partCount ? " Its schedule, parts and returns will also be removed." : ""}`, async () => {
             busy(true);
             const { error } = await sb.from("personal_loans").delete().eq("id", r.id);
             busy(false);
@@ -178,10 +310,7 @@ function renderLoans() {
             toast("Loan deleted");
             loadLoans();
           });
-        /* installment loans open their detail sheet (readers may look);
-           plain loans jump to the edit form — writers only */
-        else if (r.instCount > 0) openLoanDetail(r.id);
-        else if (canWrite) openLoanForm(r);
+        else openLoanDetail(r.id);   /* readers may look too */
       });
     });
 
@@ -208,8 +337,9 @@ async function setLoanReturned(r, returned) {
   loadLoans();
 }
 
-/* Open the loan form: blank for a new loan, or filled in to edit an existing one. */
-async function openLoanForm(r = null) {
+/* Open the loan form: blank for a new loan (optionally pre-filled with the
+   person from a group heading), or filled in to edit an existing one. */
+async function openLoanForm(r = null, prefillPerson = "") {
   try {
     /* start clean, then fill in the loan's values (defaults when adding new) */
     $("#loan-form").reset();
@@ -217,7 +347,7 @@ async function openLoanForm(r = null) {
     $("#loan-id").value = r?.id || "";
     $("#loan-modal-title").textContent = r ? "Edit loan" : "New loan";
     $("#loan-date").value = r?.loan_date || todayISO();
-    $("#loan-person").value = r?.person || "";
+    $("#loan-person").value = r?.person || prefillPerson || "";
     $("#loan-amount").value = r ? num(r.amount) : "";
     $("#loan-due").value = r?.due_date || "";
     $("#loan-notes").value = r?.notes || "";

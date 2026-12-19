@@ -29,6 +29,7 @@ const state = {
   recSearch: "",
   loanSearch: "",
   loanRows: [],
+  loanOpenGroups: new Set(),   // person headings expanded on the Loans tab
   showLoanAmounts: false,
   expSearch: "",
   expenseRows: [],

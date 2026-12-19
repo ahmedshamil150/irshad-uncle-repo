@@ -162,7 +162,9 @@ purchase and loan (`openPaymentModal(type, id, context, max)` /
 **given by** — `payer` — and a note) and draws that target's payment
 **history** at the bottom of the sheet (`renderPayHistory`); when nothing is
 left to pay the sheet opens history-only. If a loan receives its last rupee it
-also stamps `returned_at` on the loan. The same file owns the **Payments tab**
+also stamps `returned_at` on the loan. Combined groups (`sale-group` /
+`purchase-group`, and `loan-group` for a person's open loans) split one
+payment oldest-first across their members (`saveGroupPayment`). The same file owns the **Payments tab**
 (`loadPayments` / `renderPayments`): every payment in one read-only list, with
 the name behind each target and only the target kinds the user may read.
 
@@ -183,7 +185,7 @@ and refuse to run for non-admins.
 | `sales.js` | Sales | The biggest screen: list + ⚙ filters + search (`filterSales`, `renderSales`), the sale detail sheet (`openSaleDetail`), the salesman manager (`openSalesmenModal`), and the New Sale form with its installment schedule (`openSaleForm`, `buildSchedule`, `saveSale`). |
 | `receivables.js` | To receive | Combines unpaid sale balances with loans not yet returned, lists what's coming back, flags overdue and records payments/returns (`loadReceivables`, `renderReceivables`). |
 | `payables.js` | To pay | Owe entries plus any purchase still owing money, in one list (`loadPayables`, `openPayableForm`, `savePayable`). Each row can carry a due date; past it with money owing the row gets an *overdue* badge (also a filter choice in `filters.js`). |
-| `loans.js` | Loans | Money given out: list with returned/late state, **money given in parts** (each part's date / amount / mean / note), optional return schedule, and the detail sheet with parts, schedule + recorded returns (`openLoanDetail`, `setLoanReturned`, `saveLoan`). |
+| `loans.js` | Loans | Money given out: **one collapsible heading per person** (total loan / total paid / left; expand for every entry with its own date, details, balance and actions, `+ Record payment` across his open loans, `+ Give again` prefilled), **money given in parts** (each part's date / amount / mean / note), optional return schedule, and the detail sheet with parts, schedule + recorded returns (`openLoanDetail`, `setLoanReturned`, `saveLoan`, `loanPersonKey`). |
 | `expenses.js` | Expenses | Envelope cards with the spends recorded inside them: parent/child rows (`expenseTree`), the card's detail sheet with **Given / Spent / Left** (`openExpenseDetail`), the shared form in card or child mode (`openExpenseForm`, hidden `#expense-parent` → `parent_id` on save), and per-row ownership gates (`canEditRow` / `canDelRow`). |
 | `purchases.js` | Purchases | Things bought (batch statement or local item picker), cash/bank/installment payments, balance + status badge (`savePurchase`, `syncPurchaseForm`). The installment schedule is optional: without it the unpaid balance just stays *left* and is settled later through + Pay. The summary row draws one tappable card per supplier (`state.purchaseSupplier` narrows the list; "All suppliers" clears the pick). |
 | `zakat.js` | Zakat | Simple list + form, same pattern as expenses. |
