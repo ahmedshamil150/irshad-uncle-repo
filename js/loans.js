@@ -221,7 +221,7 @@ function renderLoans() {
             <div class="row-bal" style="color:var(--muted)">${left > 0.009 ? "left to get back" : "all back"}</div>
           </div>
           ${canWrite ? `<div class="row-actions">
-            ${left > 0.009 ? `<button type="button" class="btn btn-sm btn-primary" data-grpact="pay">+ Record payment</button>` : ""}
+            ${left > 0.009 ? `<button type="button" class="btn btn-sm btn-ghost" data-grpact="pay">Record payment</button>` : ""}
             <button type="button" class="btn btn-sm btn-ghost" data-grpact="give">+ Give again</button>
           </div>` : ""}
         </div>
