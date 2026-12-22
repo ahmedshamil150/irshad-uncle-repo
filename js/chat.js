@@ -119,15 +119,7 @@ function resetChat() {
 }
 
 function chatWelcomeHtml() {
-  return `<div class="chat-welcome">
-    <div class="chat-welcome-ico">AI</div>
-    <div>
-      <b>Describe the entry in your own words.</b>
-      <p>For example: “gave 50k to Rauf as a loan today”, “spent 3,500 on tea”,
-      or “received 20k from Ahmed”. I'll prepare it and show you exactly what
-      will be saved — you confirm before anything is added.</p>
-    </div>
-  </div>`;
+  return "";
 }
 
 function renderChat() {
@@ -223,7 +215,7 @@ function chatEntryCard(item, i) {
       <span class="chat-entry-amount">${money(amount)}</span>
     </div>
     <div class="chat-entry-rows">${chatEntryRows(a)}</div>
-    ${a.flow === "payment" ? `<div class="chat-entry-note">The app applies this to the oldest open ${CHAT_PAY_LABEL[a.target]} for this person first.</div>` : ""}
+    ${a.flow === "payment" ? `<div class="chat-entry-note">Oldest open ${CHAT_PAY_LABEL[a.target]} first.</div>` : ""}
     ${saved
       ? `<div class="chat-entry-saved">✓ ${esc(item.savedText || "Saved")}</div>
          <div class="chat-entry-actions">
@@ -333,10 +325,13 @@ function updateChatSend() {
 
   const hint = $("#chat-hint");
   if (hint) {
-    if (recording) hint.textContent = `● Recording ${chatRecClock()} · Tap ⏹ to stop and send · ✕ to cancel`;
-    else hint.textContent = chatVoiceSupported()
-      ? "Press Enter to send · Shift + Enter for a new line · 🎤 for voice"
-      : "Press Enter to send · Shift + Enter for a new line";
+    if (recording) {
+      hint.hidden = false;
+      hint.textContent = `● ${chatRecClock()} · ⏹ send · ✕ cancel`;
+    } else {
+      hint.hidden = true;
+      hint.textContent = "";
+    }
   }
 }
 

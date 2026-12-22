@@ -583,10 +583,7 @@
       <!-- ============ CHAT (describe an entry, AI prepares it) ============ -->
       <section id="view-chat" class="view" hidden>
         <div class="chat-head">
-          <div>
-            <h2 class="chat-title">Chat</h2>
-            <p class="chat-sub">Type or send a voice message in English, اردو or Roman Urdu. I'll prepare the entry and show exactly what will be saved. Nothing is added until you tap <b>Save</b>.</p>
-          </div>
+          <h2 class="chat-title">Chat</h2>
           <button type="button" id="chat-clear-btn" class="btn btn-sm btn-ghost">Clear</button>
         </div>
 
@@ -598,11 +595,11 @@
 
         <form id="chat-form" class="chat-composer">
           <button type="button" id="chat-mic-btn" class="chat-mic-btn" title="Record a voice message" aria-label="Record a voice message" aria-pressed="false">🎤</button>
-          <textarea id="chat-input" rows="2" dir="auto" placeholder="e.g. Gave 50k to Rauf as a loan today · آج رؤف کو 50 ہزار قرض" autocomplete="off"></textarea>
+          <textarea id="chat-input" rows="2" dir="auto" placeholder="Type or tap 🎤 to speak" autocomplete="off"></textarea>
           <button type="button" id="chat-rec-cancel" class="chat-mic-cancel" title="Cancel recording" aria-label="Cancel recording" hidden>✕</button>
           <button type="submit" id="chat-send-btn" class="btn btn-primary">Send</button>
         </form>
-        <p id="chat-hint" class="chat-hint">Press Enter to send · Shift + Enter for a new line · 🎤 for voice</p>
+        <p id="chat-hint" class="chat-hint" hidden></p>
       </section>
 
     </main>
