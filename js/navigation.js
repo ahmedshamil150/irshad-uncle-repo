@@ -73,6 +73,7 @@ const loaders = {
   receivables: () => loadReceivables(),
   payables: () => loadPayables(),
   payments: () => loadPayments(),
+  chat: () => loadChat(),
 };
 
 /* The first screen this user is allowed to read — a blocked switchView()
@@ -87,6 +88,9 @@ function allowedView() {
 function canOpenView(view) {
   if (view === "payments")
     return canAny(["sales", "receivables", "payables", "purchases", "loans"], "read");
+  /* Chat only creates entries, so it needs write access to at least one flow */
+  if (view === "chat")
+    return canAny(["sales", "receivables", "payables", "loans", "expenses", "purchases", "zakat", "cashin"], "write");
   return can(view, "read");
 }
 

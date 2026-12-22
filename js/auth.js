@@ -63,6 +63,7 @@ async function handleSession(s) {
   } else {
     state.me = null;         // next login starts with fresh permissions
     state.view = "dashboard";
+    if (typeof resetChat === "function") resetChat();   // no old names/amounts left on screen
     $("#app").hidden = true;
     $("#login-screen").hidden = false;
     $("#login-password").value = "";

@@ -273,6 +273,37 @@ function bindEvents() {
     renderPayments();
   });
 
+  /* chat (AI entry assistant — see js/chat.js) */
+  $("#chat-form").addEventListener("submit", submitChat);
+  $("#chat-mic-btn").addEventListener("click", () => toggleChatRecording());
+  $("#chat-rec-cancel").addEventListener("click", () => cancelChatRecording());
+  $("#chat-input").addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      submitChat();
+    }
+  });
+  $("#chat-input").addEventListener("input", (e) => {
+    e.target.style.height = "auto";
+    e.target.style.height = Math.min(e.target.scrollHeight, 140) + "px";
+  });
+  $("#chat-suggestions").addEventListener("click", (e) => {
+    const chip = e.target.closest("[data-chat-suggestion]");
+    if (!chip) return;
+    $("#chat-input").value = chip.dataset.chatSuggestion;
+    submitChat();
+  });
+  $("#chat-clear-btn").addEventListener("click", () => {
+    if (!chat.thread.length) return;
+    askConfirm(
+      "Clear this chat?",
+      "The conversation will be removed from this screen. Entries you already saved stay saved.",
+      () => resetChat(),
+      "Clear",
+      "btn btn-primary"
+    );
+  });
+
   /* ⚙ Filters panels on the other tabs — sales wires its own above */
   Object.keys(LIST_TABS).forEach((tab) => {
     const cfg = LIST_TABS[tab], p = cfg.prefix;

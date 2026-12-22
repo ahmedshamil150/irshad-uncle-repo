@@ -77,6 +77,7 @@ js/purchases.js      ← purchases screen
 js/zakat.js          ← zakat screen
 js/cashin.js         ← cash-in screen (money received from people)
 js/payments.js       ← shared payment sheet
+js/chat.js           ← Chat tab: AI prepares entries (preview + save)
 js/users.js          ← admin sheet: users list + per-flow access grants
 js/main.js           ← wires buttons → functions, then calls boot()  ← MUST BE LAST
 ```
@@ -191,6 +192,29 @@ and refuse to run for non-admins.
 | `zakat.js` | Zakat | Simple list + form, same pattern as expenses. |
 | `cashin.js` | Cash in | Cash received from people: same list + form pattern as zakat, plus a *Received from* and *Reason* field (`loadCashIn`, `renderCashIn`, `openCashInForm`, `saveCashIn`). |
 | `payments.js` | Payments | Read-only log of every payment across sales, loans, owe entries and purchases; search, type/date/amount filters and totals (`loadPayments`, `renderPayments`). |
+| `chat.js` | Chat | Plain-language entry assistant: sends the thread to `/api/chat` (`sendChat`), records voice messages and converts them to 16 kHz WAV (`startChatRecording`, `chatBlobToAudio`, `chatEncodeWav`), checks the returned action (`validateChatAction`), draws a preview card (`renderChat`), and writes it only after **Save** (`insertChatAction`, `saveChatPayment`). |
+
+**`js/chat.js` + `api/chat.js` — how the AI assistant works.** `chat.js` is the
+browser side: it keeps the thread in memory (`chat.thread`), shows example chips
+for the flows the user may write, and POSTs `{ today, weekday, allowedFlows,
+messages }` with the user's Supabase access token. A message may carry
+`audio: { mimeType, data }` (base64 WAV from the 🎤 button); `api/chat.js`
+sends it to Gemini as an `inlineData` part and returns `{ reply, transcript,
+action }`, where `transcript` is shown under the voice bubble and kept as the
+message text for later turns (so the audio is uploaded only once). Voice
+messages require the Gemini provider; the OpenAI-compatible fallback accepts
+text only. `api/chat.js` is the server
+side (a Vercel serverless function, also run locally by `dev-server.js`): it
+verifies the token with Supabase, builds the system prompt (today's date, the
+allowed flows, the JSON action shapes), calls Gemini — or any OpenAI-compatible
+endpoint when `AI_API_URL` is set — and returns `{ reply, transcript, action }`. The browser
+then runs the action through `validateChatAction()` (permissions + the same
+rules as the forms), shows the preview card, and waits for **Save**. Nothing is
+written before that tap. `insertChatAction()` inserts into the normal tables
+(plus `loan_parts` / `installments` when needed); `saveChatPayment()` finds the
+person's open sale/loan/owe/purchase rows oldest-first, splits the amount across
+them, and marks finished loans Returned. The AI key lives only in server env
+vars — `build.js` never puts it in `dist/`.
 
 **`js/main.js`** — the wiring diagram. `bindEvents()` maps every button, search
 box, form `submit` and ⚙ panel in `index.html` to a function in the files above.
@@ -239,7 +263,10 @@ into `state.me`, then `applyAccess()` (in `navigation.js`) hides forbidden tabs,
 silently redirects to `allowedView()` (the first readable flow). Every tab is
 one flow except **Payments**, which borrows read access from any flow that
 records payments (sale, receivable, payable, purchase or loan) and then drops
-the payment rows whose target flow the user may not read.
+the payment rows whose target flow the user may not read, and **Chat**, which
+appears only when the person may **write** at least one flow; it offers the
+assistant only those flows and re-checks the target's permission before saving
+a payment.
 
 **Layer 2 — the database (SQL).** Every table's RLS policies call
 `public.app_can(table, need)`, which reads `app_users.perms` through the flow
@@ -289,6 +316,8 @@ fresh reads from the database.
 | change login/security | `supabase/schema.sql` (RLS policies) + `js/auth.js` |
 | give someone more/less access | the Users sheet in the app (stored in `app_users.perms`) + the flow matrix `app_can()` in `supabase/schema.sql` |
 | hide a button from some users | a `can()`/`canDelete()` check where it is rendered, or `WRITE_BTNS` in `js/navigation.js` for toolbar buttons |
+| change what the Chat assistant can create / its instructions | the shapes + `systemPrompt()` in `api/chat.js` and `validateChatAction()` in `js/chat.js` |
+| switch the AI provider or model | env vars `GEMINI_API_KEY` / `AI_MODEL` (Gemini), or `AI_API_URL` + `AI_API_KEY` + `AI_MODEL` (OpenAI-compatible) — see `.env.example` |
 
 ---
 
@@ -298,5 +327,8 @@ fresh reads from the database.
 `styles.css`, `manifest.json`, icons, `vendor/` and `js/`, and writes
 `SUPABASE_URL`/`SUPABASE_ANON_KEY` (from `.env` locally, from Vercel's settings
 in production) into `dist/config.js`. `vercel.json` tells Vercel to run exactly
-that build and serve `dist/`. That's why you never edit `dist/` by hand — it is
+that build and serve `dist/`, and `api/chat.js` is deployed separately as a
+serverless function with the AI key from Vercel's environment variables. Locally
+`npm start` runs `build.js` then `dev-server.js`, which serves `dist/` **and**
+the same `/api/chat` handler. That's why you never edit `dist/` by hand — it is
 100 % generated.

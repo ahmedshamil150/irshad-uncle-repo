@@ -74,6 +74,7 @@
       <button type="button" class="tab" data-view="receivables">To receive</button>
       <button type="button" class="tab" data-view="payables">To pay</button>
       <button type="button" class="tab" data-view="payments">Payments</button>
+      <button type="button" class="tab" data-view="chat">Chat</button>
     </nav>
 
     <!-- Every screen lives in here; all sections exist in the DOM but only the
@@ -579,6 +580,31 @@
         <div id="payment-list" class="list"></div>
       </section>
 
+      <!-- ============ CHAT (describe an entry, AI prepares it) ============ -->
+      <section id="view-chat" class="view" hidden>
+        <div class="chat-head">
+          <div>
+            <h2 class="chat-title">Chat</h2>
+            <p class="chat-sub">Type or send a voice message in English, اردو or Roman Urdu. I'll prepare the entry and show exactly what will be saved. Nothing is added until you tap <b>Save</b>.</p>
+          </div>
+          <button type="button" id="chat-clear-btn" class="btn btn-sm btn-ghost">Clear</button>
+        </div>
+
+        <!-- The conversation + entry preview cards (js/chat.js) -->
+        <div id="chat-log" class="chat-log" aria-live="polite"></div>
+
+        <!-- One-tap example prompts (filtered to the flows this user may write) -->
+        <div id="chat-suggestions" class="chat-suggestions" aria-label="Example messages"></div>
+
+        <form id="chat-form" class="chat-composer">
+          <button type="button" id="chat-mic-btn" class="chat-mic-btn" title="Record a voice message" aria-label="Record a voice message" aria-pressed="false">🎤</button>
+          <textarea id="chat-input" rows="2" dir="auto" placeholder="e.g. Gave 50k to Rauf as a loan today · آج رؤف کو 50 ہزار قرض" autocomplete="off"></textarea>
+          <button type="button" id="chat-rec-cancel" class="chat-mic-cancel" title="Cancel recording" aria-label="Cancel recording" hidden>✕</button>
+          <button type="submit" id="chat-send-btn" class="btn btn-primary">Send</button>
+        </form>
+        <p id="chat-hint" class="chat-hint">Press Enter to send · Shift + Enter for a new line · 🎤 for voice</p>
+      </section>
+
     </main>
 
     <nav class="bottom-nav" id="bottom-nav">
@@ -611,6 +637,9 @@
       </button>
       <button type="button" class="bnav" data-view="payments" title="Payments">
         <span class="bnav-ico">⇄</span><span>Payments</span>
+      </button>
+      <button type="button" class="bnav" data-view="chat" title="Chat">
+        <span class="bnav-ico">💬</span><span>Chat</span>
       </button>
     </nav>
   </div>
@@ -1323,6 +1352,7 @@
   <script src="js/zakat.js"></script>
   <script src="js/cashin.js"></script>
   <script src="js/payments.js"></script>     <!-- shared payment sheet -->
+  <script src="js/chat.js"></script>         <!-- Chat tab: AI prepares entries -->
   <script src="js/users.js"></script>        <!-- admin: users & per-flow access -->
   <script src="js/main.js"></script>         <!-- wires buttons, then boot() -->
 </body>

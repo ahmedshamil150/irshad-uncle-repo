@@ -22,6 +22,7 @@ Works on laptop and phone. Currency: PKR.
 - **To receive (sales + loans combined)** — one list of money still coming back to you: unpaid sale balances *and* personal loans not yet returned, each tagged **Sale** (with its source) or **Loan**. The summary cards total everything, flag what is overdue, and show how much of the total is loans. Recording money coming in opens the same payment sheet: **✓ Paid all** for a sale, **+ Return** for a loan (the remaining amount is already filled in, so just pick Cash or Bank and Save). A settled row drops off this list and the dashboard totals update.
 - **To pay** — what you owe dealers/suppliers, plus any purchase still owing cash/bank/installments (tagged *Purchase*), and payments against either. Every entry can carry a **due date** — past it with money still owing shows a red *overdue* badge (and an *Overdue* filter choice). Recording a payment asks the day, how much, cash/bank, **given by** (the person who handed it over) and a note; it is subtracted from what's left, added to the paid total, and kept in the **history** shown at the bottom of the + Pay sheet (tap **History** on a fully paid row to look back at it).
 - **Payments** — a read-only log of every payment recorded anywhere: sale money received, loan returns, owe entries paid and purchase payments. Search by person, who handed it over or the note; filter by what it was for (sale / loan / owe / purchase), paid dates and amount. The cards total money received vs paid out and split cash vs bank. Tapping a row opens that target's payment history.
+- **Chat (AI entry assistant)** — describe an entry by typing or with a **voice message** (tap 🎤) in English, Urdu or Roman Urdu (“gave 5 lac to Rauf as a loan today”, “spent 3,500 on tea”, “received 50k from Ahmed”, “sold a Logiq to Bilal for 6 lac, 2 lac cash”). Voice messages are recorded in the browser, converted to a small WAV and sent to Gemini (no extra speech service), and their transcript appears under the audio bubble. The assistant turns it into a prepared entry for **Expenses, Zakat, Cash in, To pay, Loans, Purchases, Sales or Payments** and shows a preview card with every field — **nothing is saved until you tap Save**, and Cancel discards it. Loans given in parts and sales with monthly installments are supported; a payment is applied to the person's oldest open entry first (split across entries if the amount is larger than one). The Chat tab only appears for people who may add entries, only offers the flows they can write, and the AI key stays on the server. It uses the **free Google Gemini API** (Rs 0) — see *Configure environment variables* below. Voice recording needs HTTPS (the deployed site) or localhost and a browser with microphone support (Chrome, Edge, Android Chrome, Safari).
 - **Mobile-first** — built for phones: no page zoom when you tap a field, big tap targets, sticky Save/Cancel above the keyboard, safe-area padding (notch/home-indicator aware), the phone's Back button closes open sheets instead of leaving the app, and a bottom tab bar on small screens. It's also installable to the home screen (Add to Home Screen) with its own icon, opening like a native app.
 - **Login** — one email/password per person, protected by Supabase Row Level Security, with **per-flow permissions** the admin hands out (see *Users & access levels* below).
 - **Users & access (admin)** — the admin adds people from the app (**Users** button, top right): email + password creates the login too, then grant access per flow — Dashboard, Sales, To receive, To pay, Loans, Expenses, Purchases, Zakat, Cash in — as **No access / Read only / Add & edit**, plus a separate **Delete** tick per flow. A read-only person only looks and searches; a writer adds and edits but sees no ✕ unless the delete tick is there; a flow with no access doesn't even show its tab. The **Payments** tab is a shared log rather than a grant: it appears when any flow that records payments is readable, and it only shows the payment kinds that flow may see (sale + loan money in, owe + purchase money out). Row Level Security enforces the same rules in the database, so one person can manage the expenses sheet while seeing nothing else at all.
@@ -47,12 +48,15 @@ js/                   all app logic — one file per feature (explained in CODE_
   zakat.js              zakat given
   cashin.js             cash received from people
   payments.js           shared payment sheet + the Payments tab (all payments)
+  chat.js               Chat tab: AI prepares entries, preview card, Save/Cancel
   users.js              admin sheet: user list + per-flow access grants
   main.js               wires every button to its code, then starts the app (loads last)
+api/chat.js           serverless AI endpoint (verifies login, holds the AI key, calls Gemini)
+dev-server.js         local server: serves dist/ and /api/chat (used by npm start)
 vendor/supabase.js    supabase-js library, served locally (no CDN needed)
 build.js              builds dist/, injects Supabase config from env vars
-package.json          npm scripts (build / start)
-vercel.json           Vercel build command + output directory
+package.json          npm scripts (build / start / serve)
+vercel.json           Vercel build command + output directory + chat function timeout
 .env.example          template for local environment variables
 supabase/schema.sql   database tables, RLS, per-flow permissions, admin user functions
 CODE_GUIDE.md         plain-English walkthrough of the code + technologies used
@@ -116,6 +120,22 @@ SUPABASE_URL=https://your-project.supabase.co
 SUPABASE_ANON_KEY=your-anon-public-key
 ```
 
+**Chat tab AI (optional, free):**
+
+1. Go to [Google AI Studio](https://aistudio.google.com/apikey) → **Get API key** (free tier, no card needed)
+2. Add it to `.env` (and to Vercel's environment variables for the live site):
+
+```
+GEMINI_API_KEY=your-free-gemini-key
+# AI_MODEL=gemini-3.5-flash-lite   ← optional, this is the default
+```
+
+The key is only read by `api/chat.js` on the server — `build.js` never writes it into
+`dist/`, so the browser never sees it. Without a key the rest of the app works normally
+and the Chat tab shows a setup message. To use another free OpenAI-compatible provider
+(Groq, OpenRouter, local Ollama…) instead, set `AI_API_URL`, `AI_API_KEY` and `AI_MODEL`
+(see `.env.example`).
+
 ### 3. Run locally
 
 ```bash
@@ -123,8 +143,9 @@ npm start
 ```
 
 This runs the build (injects env vars into `dist/config.js`) and serves **http://localhost:3000**
+including the `/api/chat` endpoint used by the Chat tab.
 
-Manual alternative: `npm run build` then `npx serve dist`
+Manual alternative: `npm run build` then `npm run serve` (plain `npx serve dist` won't have `/api/chat`).
 
 (Always serve over http — opening `index.html` with `file://` will not work.)
 
@@ -132,11 +153,13 @@ Manual alternative: `npm run build` then `npx serve dist`
 
 1. Go to [vercel.com/new](https://vercel.com/new) → import this folder (drag & drop) or the GitHub repo
 2. **Before deploying**, add the environment variables:
-   **Settings → Environment Variables → Add** both:
+   **Settings → Environment Variables → Add**:
    - `SUPABASE_URL` = `https://skbobzpbgsusleianoqb.supabase.co`
    - `SUPABASE_ANON_KEY` = your anon public key
+   - `GEMINI_API_KEY` = your free Google AI Studio key (needed for the Chat tab)
 3. Leave build settings alone — `vercel.json` already sets
-   build command `npm run build` and output directory `dist`
+   build command `npm run build` and output directory `dist`; `api/chat.js` is picked up
+   automatically as a serverless function
 4. Click **Deploy** — done
 
 > If you skip step 2 the build fails with a clear error telling you which variables are missing.
@@ -183,6 +206,7 @@ Things worth knowing:
 - Access is enforced **twice**: the UI hides what a person may not touch, and Supabase Row Level Security (`app_can()` in `supabase/schema.sql`) refuses the same operations in the database — a restricted login cannot read or write other flows even by calling the API directly.
 - The anon key still ends up inside the built `dist/config.js` — that is unavoidable and safe: it only works with RLS enabled, so it can't bypass the login.
 - The **service_role key** must never be put in these env vars or in any frontend code. If it was shared anywhere, rotate it: **Settings → API → Rotate service_role key**.
+- The **AI key** (`GEMINI_API_KEY` / `AI_API_KEY`) lives only in server environment variables and is used by `api/chat.js`. That endpoint checks the caller's Supabase login token before calling the model, so strangers can't spend the free quota. The assistant only prepares entries; every entry is validated in the browser against the user's permissions and is written through the normal Supabase tables (so RLS still applies), and only after the user taps **Save**. Voice recordings are sent to the same AI provider only to understand the message and are not stored by the app.
 - To change the password: reset it in **Authentication → Users**. Login credentials are never stored in this repository.
 
 ## Troubleshooting
@@ -196,7 +220,9 @@ Things worth knowing:
 | Someone logs in but every tab is hidden / "ask the admin to grant it" | Their account has no access yet | Admin → **Users** → tap their row → set the flows → Save |
 | The **Users** button is missing | Signed in with a non-admin account (or schema not re-run) | Use the admin login, or tick **Admin** for your account in the Users sheet |
 | Vercel build fails: "SUPABASE_URL must be set" | Env vars missing in Vercel | Settings → Environment Variables → add both |
-| Port 3000 already in use | Another server is running | Close it, or use `npx serve dist -l 3001` |
+| Chat says "AI is not set up" | No `GEMINI_API_KEY` in the server environment | Add the free key from Google AI Studio to `.env` (then restart `npm start`) or Vercel env vars (then redeploy) |
+| Chat says "needs the API endpoint" | Served `dist/` with a plain static server, so `/api/chat` isn't running | Use `npm start` locally or deploy on Vercel |
+| Port 3000 already in use | Another server is running | Close it, or run with another port: `$env:PORT=3001; npm start` (PowerShell) |
 
 ## Typical day
 
@@ -206,4 +232,5 @@ Things worth knowing:
 4. **To pay** → *+ Add what you owe* for a dealer, *+ Pay* when you pay
 5. **Loans** → *+ New loan* when you hand money to someone, tick *✓ Returned* when it comes back
 6. **Expenses** → *+ New expense* when you hand cash out (a card, e.g. 30k to Rauf); open the card and *+ Add spend* for each use inside it — the sheet keeps **Given / Spent / Left** for everyone
-7. **Dashboard** → month/year totals whenever needed
+7. **Chat** → type what happened in your own words (or tap 🎤 and speak in Urdu / English) → check the preview card → **Save**
+8. **Dashboard** → month/year totals whenever needed
