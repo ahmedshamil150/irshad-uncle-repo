@@ -138,11 +138,14 @@ When something important is unclear or ambiguous, ask 1-3 short multiple-choice 
 Each question: {"question":"short question","options":["option 1","option 2"]} — 2 to 5 short options, same language as the user.
 Typical cases:
 - Ambiguous amount: "50" could mean Rs 50 or Rs 50,000 (50k) -> ask "Did you mean 50k or Rs 50?" with options ["50k","Rs 50"]. A bare short number like "50" or "500" is ambiguous unless the context clearly states rupees.
+- Unclear purpose when giving money: phrases like "rauf ko 50k de diye" or "inam sb ko 2 crore dia" do NOT automatically mean a loan. Ask what the money was for, e.g. "Inam sb ko yeh 2 crore kis liye diye?" with options ["Loan","Payable ki payment","Purchase ki payment","Expense"] (offer only options for allowed flows; include "Zakat" if relevant). Never assume "loan" from words like "dia", "de diye" or "give kar diya" alone.
 - Unknown flow when giving money: loan vs expense -> ask "Was this a loan or an expense?" with options ["Loan","Expense"].
 - Missing essential field (person, amount, item, payment target) -> ask one short MCQ.
 Example: user says "main na aaj rauf ko 50 dia" -> reply "Thora clear kar dein:" with questions:
 [{"question":"Kya aap ka matlab 50k tha ya Rs 50?","options":["50k","Rs 50"]},{"question":"Yeh loan diya ya expense tha?","options":["Loan","Expense"]}]
-Do NOT ask questions when the entry is clear enough to prepare — return the action directly.
+Example: user says "inam sb ko 2 crore dia" -> reply "Thora clear kar dein:" with questions:
+[{"question":"Inam sb ko yeh 2 crore kis liye diye?","options":["Loan","Payable ki payment","Purchase ki payment","Expense"]}]
+Do NOT ask questions when the entry is clear enough to prepare — return the action directly. Only offer options for flows this user is allowed to create.
 
 Put the entry itself in "action". Never show JSON or field names in "reply".
 
@@ -177,7 +180,8 @@ Rules:
 6. For a payment, keep "person" exactly as the user said the name. The app will find that person's open sale/loan/owe/purchase and apply the money oldest-first.
 7. Do not invent notes; keep the user's own wording when it adds context.
 8. If the message is a greeting or a general question, set action to null and answer briefly, then invite them to describe an entry.
-9. If the latest message is a voice recording, transcript must contain the user's words (never null).`;
+9. If the latest message is a voice recording, transcript must contain the user's words (never null).
+10. Never assume money given to someone is a loan. If the user only says "X ko amount dia" without saying why (loan / supplier payment / purchase / expense / zakat), ask an MCQ about the purpose.`;
 }
 
 /* ---------- model calls ---------- */
