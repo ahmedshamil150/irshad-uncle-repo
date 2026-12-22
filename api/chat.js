@@ -133,13 +133,27 @@ VOICE MESSAGES:
 A user message may be an audio recording instead of text. Listen carefully (it may be Urdu, Roman Urdu or English, and may contain background noise or names spoken phonetically). Treat it exactly like a typed message: understand the amount, person, date and flow, then prepare the entry.
 For a voice message, always fill "transcript" with what the user said, in the language they spoke (Urdu speech -> Urdu script, English speech -> English, Roman Urdu speech -> Roman Urdu). For a typed message set "transcript" to null.
 
+CLARIFYING WITH MCQ OPTIONS:
+When something important is unclear or ambiguous, ask 1-3 short multiple-choice questions instead of guessing. Put them in "questions" and set "action" to null.
+Each question: {"question":"short question","options":["option 1","option 2"]} — 2 to 5 short options, same language as the user.
+Typical cases:
+- Ambiguous amount: "50" could mean Rs 50 or Rs 50,000 (50k) -> ask "Did you mean 50k or Rs 50?" with options ["50k","Rs 50"]. A bare short number like "50" or "500" is ambiguous unless the context clearly states rupees.
+- Unknown flow when giving money: loan vs expense -> ask "Was this a loan or an expense?" with options ["Loan","Expense"].
+- Missing essential field (person, amount, item, payment target) -> ask one short MCQ.
+Example: user says "main na aaj rauf ko 50 dia" -> reply "Thora clear kar dein:" with questions:
+[{"question":"Kya aap ka matlab 50k tha ya Rs 50?","options":["50k","Rs 50"]},{"question":"Yeh loan diya ya expense tha?","options":["Loan","Expense"]}]
+Do NOT ask questions when the entry is clear enough to prepare — return the action directly.
+
 Put the entry itself in "action". Never show JSON or field names in "reply".
 
 Return exactly this JSON object and nothing else:
-{"reply":"…","transcript":null,"action":null}
+{"reply":"…","transcript":null,"action":null,"questions":null}
 
 or, when the entry is clear:
-{"reply":"…","transcript":null,"action":{…}}
+{"reply":"…","transcript":null,"action":{…},"questions":null}
+
+or, when you need the user to pick answers:
+{"reply":"…","transcript":null,"action":null,"questions":[{"question":"…","options":["…","…"]}]}
 
 Action shapes (all keys shown are required unless marked optional):
 - {"flow":"expense","date":"YYYY-MM-DD","payee":"who got the money","title":"what it was for","amount":0,"notes":"optional"}
@@ -157,7 +171,7 @@ Action shapes (all keys shown are required unless marked optional):
 Rules:
 1. Use YYYY-MM-DD dates. Resolve "today", "yesterday", "last Friday", "next month" from ${today}.
 2. Numbers must be plain numbers, never strings with commas.
-3. Never guess a missing amount, name, or which person a payment belongs to. If something essential is missing, set action to null and ask for exactly that in "reply".
+3. Never guess a missing amount, name, or which person a payment belongs to. If something essential is missing or ambiguous, set action to null and ask short MCQ questions in "questions" (see CLARIFYING WITH MCQ OPTIONS above).
 4. One action per reply. If the user describes several separate entries, ask them to send one at a time.
 5. For a sale, cash + bank + adjustment must not exceed total. Leave the unpaid remainder (total minus what was actually paid) as the customer's balance — never invent a credit/loan field. If they say "on credit" or "rest later", just fill what was actually paid (often 0) and let the remainder stay unpaid. Set "installments" only when they ask to split that unpaid amount into monthly parts.
 6. For a payment, keep "person" exactly as the user said the name. The app will find that person's open sale/loan/owe/purchase and apply the money oldest-first.
@@ -284,17 +298,36 @@ function parseModelJson(text) {
   }
 }
 
+function cleanQuestions(raw) {
+  if (!Array.isArray(raw)) return null;
+  const out = [];
+  for (const q of raw.slice(0, 3)) {
+    if (!q || typeof q !== "object") continue;
+    const question = cleanText(q.question || q.q || q.text, 240);
+    const source = Array.isArray(q.options) ? q.options : (Array.isArray(q.choices) ? q.choices : []);
+    const opts = source
+      .map((o) => cleanText(o && typeof o === "object" ? (o.label || o.text || o.value) : o, 80))
+      .filter(Boolean);
+    const unique = [...new Set(opts)].slice(0, 6);
+    if (question && unique.length >= 2) out.push({ question, options: unique });
+  }
+  return out.length ? out : null;
+}
+
 function cleanResult(parsed, allowedFlows) {
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
   const reply = cleanText(parsed.reply, 800);
   let action = parsed.action;
   if (!action || typeof action !== "object" || Array.isArray(action)) action = null;
   if (action && !allowedFlows.includes(action.flow)) action = null;
+  const questions = action ? null : cleanQuestions(parsed.questions);
   return {
     reply: reply || (action ? "Here is the entry I prepared — check it and tap Save." :
+      questions ? "Please choose an option below." :
       "Tell me the person, amount and what it was for, and I'll prepare the entry."),
     transcript: parsed.transcript ? cleanText(parsed.transcript, 1000) : null,
     action,
+    questions,
   };
 }
 

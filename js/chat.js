@@ -147,6 +147,19 @@ function renderChat() {
   $$("#chat-log [data-chat-open]").forEach((btn) => {
     btn.addEventListener("click", () => switchView(btn.dataset.chatOpen));
   });
+  $$("#chat-log [data-chat-q-opt]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const item = chat.thread[Number(btn.dataset.chatQItem)];
+      if (!item || !item.questions || item.qSent || chat.busy) return;
+      const qi = Number(btn.dataset.chatQIndex);
+      if (!item.qSelected) item.qSelected = [];
+      item.qSelected[qi] = Number(btn.dataset.chatQOpt);
+      renderChat();
+    });
+  });
+  $$("#chat-log [data-chat-q-send]").forEach((btn) => {
+    btn.addEventListener("click", () => submitChatAnswers(Number(btn.dataset.chatQSend)));
+  });
 
   renderChatSuggestions();
   updateChatSend();
@@ -197,7 +210,24 @@ function chatBubble(item, i) {
       <div class="chat-text" dir="auto">${esc(item.text)}</div>
       ${item.action ? chatEntryCard(item, i) : ""}
       ${item.actionError ? `<div class="chat-entry-error">${esc(item.actionError)}</div>` : ""}
+      ${item.questions ? chatQuestionsHtml(item, i) : ""}
     </div>
+  </div>`;
+}
+
+function chatQuestionsHtml(item, i) {
+  if (!item.questions || !item.questions.length) return "";
+  const selected = item.qSelected || [];
+  const allChosen = item.questions.every((q, qi) => selected[qi] !== undefined);
+  const blocks = item.questions.map((q, qi) => `<div class="chat-q">
+      <div class="chat-q-text" dir="auto">${esc(q.question)}</div>
+      <div class="chat-q-opts">
+        ${q.options.map((opt, oi) => `<button type="button" class="chat-q-opt${selected[qi] === oi ? " selected" : ""}" data-chat-q-item="${i}" data-chat-q-index="${qi}" data-chat-q-opt="${oi}" ${item.qSent ? "disabled" : ""} dir="auto">${esc(opt)}</button>`).join("")}
+      </div>
+    </div>`).join("");
+  return `<div class="chat-questions">
+    ${blocks}
+    ${item.qSent ? "" : `<button type="button" class="btn btn-primary btn-sm chat-q-send" data-chat-q-send="${i}" ${allChosen ? "" : "disabled"}>Send</button>`}
   </div>`;
 }
 
@@ -371,7 +401,7 @@ async function sendChat(input) {
       .filter((m) => !m.typing && (m.text || m.audio || m.voice))
       .slice(-12);
     const history = list.map((m, i) => {
-      const out = { role: m.role, content: m.text || "" };
+      const out = { role: m.role, content: m.apiContent || m.text || "" };
       /* base64 audio is only sent with the newest message; older voice
          messages already carry their transcript as text */
       if (m.audio && i === list.length - 1) out.audio = m.audio;
@@ -417,12 +447,16 @@ async function sendChat(input) {
       if (checked.ok) action = checked.action;
       else actionError = checked.error;
     }
+    const questions = action ? null : validateChatQuestions(payload.questions);
 
     chat.thread.push({
       role: "assistant",
       text: reply,
       action,
       actionError,
+      questions,
+      qSelected: [],
+      qSent: false,
       status: "pending",
     });
   } catch (err) {
@@ -436,6 +470,22 @@ async function sendChat(input) {
     chat.busy = false;
     renderChat();
   }
+}
+
+/* Sends the picked MCQ options as the user's next message. The bubble shows
+   the short picks ("50k · Loan"); the API gets the full question + answer. */
+function submitChatAnswers(i) {
+  const item = chat.thread[i];
+  if (!item || !item.questions || item.qSent || chat.busy) return;
+  const selected = item.qSelected || [];
+  if (!item.questions.every((q, qi) => selected[qi] !== undefined)) return;
+  const answers = item.questions.map((q, qi) => q.options[selected[qi]]);
+  const apiContent = item.questions
+    .map((q, qi) => `Q: ${q.question}\nA: ${q.options[selected[qi]]}`)
+    .join("\n");
+  item.qSent = true;
+  renderChat();
+  sendChat({ text: answers.join(" · "), apiContent });
 }
 
 /* ============ voice messages ============ */
@@ -697,6 +747,24 @@ function chatBytesToBase64(bytes) {
 }
 
 /* ============ validation (the safety net before saving) ============ */
+
+/* Short multiple-choice follow-up questions from the AI ("50k or Rs 50?",
+   "Loan or expense?"). Returns null when there is nothing usable. */
+function validateChatQuestions(raw) {
+  if (!Array.isArray(raw)) return null;
+  const out = [];
+  for (const q of raw.slice(0, 3)) {
+    if (!q || typeof q !== "object") continue;
+    const question = chatText(q.question || q.q || q.text, 240);
+    const source = Array.isArray(q.options) ? q.options : (Array.isArray(q.choices) ? q.choices : []);
+    const opts = source
+      .map((o) => chatText(o && typeof o === "object" ? (o.label || o.text || o.value) : o, 80))
+      .filter(Boolean);
+    const unique = [...new Set(opts)].slice(0, 6);
+    if (question && unique.length >= 2) out.push({ question, options: unique });
+  }
+  return out.length ? out : null;
+}
 
 /* Checks one model action against the allowed flows and the same rules the
    normal forms use. Returns {ok:true, action} or {ok:false, error}. */

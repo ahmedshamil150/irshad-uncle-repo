@@ -200,14 +200,17 @@ for the flows the user may write, and POSTs `{ today, weekday, allowedFlows,
 messages }` with the user's Supabase access token. A message may carry
 `audio: { mimeType, data }` (base64 WAV from the 🎤 button); `api/chat.js`
 sends it to Gemini as an `inlineData` part and returns `{ reply, transcript,
-action }`, where `transcript` is shown under the voice bubble and kept as the
-message text for later turns (so the audio is uploaded only once). Voice
+action, questions }`, where `transcript` is shown under the voice bubble and kept as the
+message text for later turns (so the audio is uploaded only once). When the entry
+is ambiguous the model returns `questions: [{ question, options }]` instead of an
+action; the browser draws them as tap-to-answer chips (`chatQuestionsHtml`,
+`submitChatAnswers`) and sends the chosen options back with the question text. Voice
 messages require the Gemini provider; the OpenAI-compatible fallback accepts
 text only. `api/chat.js` is the server
 side (a Vercel serverless function, also run locally by `dev-server.js`): it
 verifies the token with Supabase, builds the system prompt (today's date, the
 allowed flows, the JSON action shapes), calls Gemini — or any OpenAI-compatible
-endpoint when `AI_API_URL` is set — and returns `{ reply, transcript, action }`. The browser
+endpoint when `AI_API_URL` is set — and returns `{ reply, transcript, action, questions }`. The browser
 then runs the action through `validateChatAction()` (permissions + the same
 rules as the forms), shows the preview card, and waits for **Save**. Nothing is
 written before that tap. `insertChatAction()` inserts into the normal tables
